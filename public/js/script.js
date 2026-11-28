@@ -17,6 +17,8 @@ let teacherView = 'course';   // 後台主區：'course' | 'coursemgmt' | 'setti
 let teacherPreviewMode = localStorage.getItem(PREVIEW_KEY) || 'admin';  // 老師預覽模式：'admin' | 'public' | 'leader'
 let teacherSimulatedLeader = localStorage.getItem(SIMULATED_LEADER_KEY) || ''; // 挑選模擬之組別 ID 或組長 ID（預設為空，由邏輯預設第一組）
 let busy = false;
+let pendingScrollToLogin = false;  // 透過本科目專屬網址開啟時，渲染後自動捲動至學生登入表單
+let viaCourseLink = false;  // 前台方案 A：是否透過本科目專屬網址（#/c/<id>）進站，決定首頁是否精簡
 let lastSig = '';
 let courseLogsCache = {};   // 依課程快取異動日誌：{ [courseId]: logsArray }
 let logsLoading = false;    // 日誌讀取中狀態
@@ -1436,7 +1438,10 @@ function nav() {
       right = `<span class="who">${who}</span><button class="tab-btn" data-act="logout">登出 Logout</button>`;
     }
   } else {
-    right = `<a href="#login" class="teacher-link ${loginMode === 'teacher' ? 'on' : ''}" data-act="show-teacher-login">老師登入 Teacher login</a>`;
+    right = `
+      <button type="button" class="student-link ${loginMode === 'student' ? 'on' : ''}" data-act="show-student-login">學生登入 Student login</button>
+      <a href="#login" class="teacher-link ${loginMode === 'teacher' ? 'on' : ''}" data-act="show-teacher-login">老師登入 Teacher login</a>
+    `;
   }
   return `<nav>
     <span class="brand">
@@ -1543,8 +1548,34 @@ function bulletinBlock(c) {
   </section>`;
 }
 
+/* ---- 前台方案 A：透過本科目專屬網址進站時的精簡首頁 ---- */
+function simplifiedCourseLanding(c) {
+  return `
+  <div class="home-flow simplified-course-landing">
+    <div class="current-course-banner">
+      <div class="banner-badge">本科目專屬入口 Dedicated course entry</div>
+      <div class="banner-content">
+        <div class="banner-main">
+          <div class="course-year-tag">${esc(c.year || '未設學年度')}</div>
+          <div class="course-subject-title">${esc(c.subject || '（未命名科目）')}</div>
+        </div>
+        <div class="course-meta-tags">
+          <span class="meta-pill">👥 每組 ${c.groupSize || 4} ± ${c.tolerance || 0} 人（門檻 ${minCap(c)} 人，上限 ${cap(c)} 人）</span>
+          <span class="meta-pill">📊 總學生數 ${c.students.length} 人 · ${c.groups.length} 組</span>
+          ${c.deadline ? `<span class="meta-pill ${deadlinePassed(c) ? 'expired' : 'active'}">⏳ 全體分組截止時間: ${esc(c.deadline.replace('T', ' '))} ${deadlinePassed(c) ? '(已截止)' : ''}</span>` : ''}
+        </div>
+      </div>
+    </div>
+    ${loginCard()}
+    <p class="file-path"><button type="button" class="link-like" data-act="show-full-home">查看完整首頁（公告、使用說明與其他課程）</button></p>
+  </div>`;
+}
+
 function authScreen() {
   const c = cur();
+  if (viaCourseLink && c) {
+    return simplifiedCourseLanding(c);
+  }
   return `
   ${loginMode === 'teacher' ? loginCard() : ''}
   <div class="home-flow">
@@ -1652,7 +1683,6 @@ function courseTree() {
     (byYear[y] = byYear[y] || []).push(c);
   });
   const years = Object.keys(byYear).sort().reverse();
-  const activeCourse = cur();
 
   return `<aside class="tree">
     <h3>課程 Courses</h3>
@@ -1690,20 +1720,8 @@ function courseTree() {
       </div>`).join('') : '<p class="file-path">尚無課程，請於右側「課程設定」建立。</p>'}
     <button class="btn btn-secondary" data-act="new-course">＋ 新增課程 New course</button>
     <div class="tree-year tree-sys">
-      <div class="tree-year-label">日誌與系統設定 System & Logs</div>
+      <div class="tree-year-label">系統設定 System settings</div>
       <ul>
-        <li class="${teacherView === 'attendance' ? 'active' : ''}">
-          <button data-act="sys-attendance">
-            📝 點名時段與出勤監控
-            <span class="count">${activeCourse ? `${esc(activeCourse.subject)}` : 'Attendance'}</span>
-          </button>
-        </li>
-        <li class="${teacherView === 'logs' ? 'active' : ''}">
-          <button data-act="sys-logs">
-            📋 分組異動日誌
-            <span class="count">${activeCourse ? `${esc(activeCourse.subject)}` : 'Activity logs'}</span>
-          </button>
-        </li>
         <li class="${teacherView === 'eval' ? 'active' : ''}">
           <button data-act="sys-peer-eval">學期成績加減分與組長評分控制<span class="count">Peer evaluation</span></button>
         </li>
@@ -2034,6 +2052,7 @@ function teacherCourseMgmt(c) {
   return `
   <div class="teacher-section">
     <h2>課程管理 Course management <small>${esc(courseLabel(c))}</small></h2>
+    ${courseShareLinkBox(c)}
     ${courseForm(c)}
     <div class="btn-row" style="margin-top:1rem">
       <button class="btn btn-danger" data-act="del-course" data-id="${c.id}" title="完全刪除本科目所有資料">刪除整個科目（含名單與分組）Delete course</button>
@@ -2041,6 +2060,19 @@ function teacherCourseMgmt(c) {
   </div>
 
   ${bulletinAdminBlock(c)}`;
+}
+
+/* ---- 後台：本科目專屬前台網址，公布給特定班級使用 ---- */
+function courseShareLinkBox(c) {
+  return `
+  <div class="course-share-link-box" style="margin-bottom:1.2rem;padding:0.9rem 1rem;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;">
+    <label style="font-weight:600;color:#166534;font-size:0.9rem;">🔗 本科目專屬網址 Course link</label>
+    <p class="file-path" style="margin:0.35rem 0;">將此網址公布給該班級學生，開啟後會直接鎖定本學年度科目，不必再從課程清單尋找。</p>
+    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+      <input type="text" readonly value="${esc(courseLink(c.id))}" onclick="this.select()" style="flex:1;min-width:220px;padding:0.4rem 0.6rem;border:1px solid var(--border);border-radius:5px;font-size:0.85rem;color:#334155;background:#fff;">
+      <button type="button" class="btn btn-secondary" data-act="copy-course-link" data-id="${c.id}" style="margin:0;padding:0.4rem 0.9rem;font-size:0.85rem;">📋 複製網址 Copy</button>
+    </div>
+  </div>`;
 }
 
 function teacherCourse(c) {
@@ -2583,9 +2615,15 @@ function teacherPreviewBanner() {
 }
 
 /* ===== Render ===== */
-/* ===== 網址路由：#/<view>[/<courseId>]，重新整理與上一頁皆可還原老師後台頁面 ===== */
+/* ===== 網址路由 =====
+   老師後台：#/<view>[/<courseId>]，重新整理與上一頁皆可還原老師後台頁面
+   前台公用：#/c/<courseId>，可直接公布給特定班級，開啟即鎖定該學年度科目 */
 const TEACHER_VIEWS = ['course', 'coursemgmt', 'attendance', 'logs', 'eval', 'settings'];
 const COURSE_VIEWS = ['course', 'coursemgmt', 'attendance', 'logs'];
+
+function courseLink(courseId) {
+  return location.origin + location.pathname + '#/c/' + encodeURIComponent(courseId);
+}
 
 function hashFromState() {
   const withCourse = COURSE_VIEWS.includes(teacherView) && state.currentId;
@@ -2593,22 +2631,41 @@ function hashFromState() {
 }
 
 function applyHash() {
-  if (!(state.session && state.session.role === 'teacher')) return;
-  const [view, id] = location.hash.replace(/^#\/?/, '').split('/');
-  if (!TEACHER_VIEWS.includes(view)) return;
-  teacherView = view;
-  const cid = id ? decodeURIComponent(id) : '';
+  const [seg0, seg1] = location.hash.replace(/^#\/?/, '').split('/');
+  const isTeacher = state.session && state.session.role === 'teacher';
+  if (seg0 === 'c') {
+    // 前台專屬科目網址：鎖定該科目並直接開啟學生登入表單，不影響老師後台的 view 狀態
+    const cid = seg1 ? decodeURIComponent(seg1) : '';
+    if (cid && state.courses.some(c => c.id === cid)) {
+      state.currentId = cid;
+      localStorage.setItem(CURRENT_KEY, cid);
+      viaCourseLink = true;
+      if (!state.session) { loginMode = 'student'; pendingScrollToLogin = true; }
+    }
+    return;
+  }
+  viaCourseLink = false;
+  if (!isTeacher) return;
+  if (!TEACHER_VIEWS.includes(seg0)) return;
+  teacherView = seg0;
+  const cid = seg1 ? decodeURIComponent(seg1) : '';
   if (cid && state.courses.some(c => c.id === cid)) {
     state.currentId = cid;
     localStorage.setItem(CURRENT_KEY, cid);
   }
-  if (view === 'logs' && state.currentId) loadLogsForCourse(state.currentId);
+  if (teacherView === 'logs' && state.currentId) loadLogsForCourse(state.currentId);
 }
 
 function syncHash() {
-  if (!(state.session && state.session.role === 'teacher') || teacherPreviewMode !== 'admin') return;
-  const h = hashFromState();
-  if (location.hash !== h) history.pushState(null, '', h);
+  if (state.session && state.session.role === 'teacher') {
+    if (teacherPreviewMode !== 'admin') return;
+    const h = hashFromState();
+    if (location.hash !== h) history.pushState(null, '', h);
+    return;
+  }
+  // 前台（未登入或學生）：網址即時反映目前選取的科目，方便複製分享給該班級
+  const h = state.currentId ? '#/c/' + encodeURIComponent(state.currentId) : '';
+  if (location.hash !== h) history.pushState(null, '', h || location.pathname + location.search);
 }
 
 window.addEventListener('hashchange', () => { applyHash(); render(); });
@@ -2640,6 +2697,11 @@ function render() {
   if (!state.session && loginMode) {
     const first = document.querySelector('#login input');
     if (first) first.focus();
+  }
+  if (pendingScrollToLogin) {
+    pendingScrollToLogin = false;
+    const loginEl = document.getElementById('login');
+    if (loginEl) loginEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 }
 
@@ -2885,14 +2947,9 @@ app.addEventListener('click', e => {
   if (a === 'show-teacher-login') { e.preventDefault(); loginMode = loginMode === 'teacher' ? null : 'teacher'; return render(); }
   if (a === 'show-student-login') { e.preventDefault(); loginMode = loginMode === 'student' ? null : 'student'; return render(); }
   if (a === 'close-login') { loginMode = null; return render(); }
+  if (a === 'show-full-home') { viaCourseLink = false; return render(); }
   if (a === 'sys-password') { teacherView = 'settings'; return render(); }
-  if (a === 'sys-attendance') { teacherView = 'attendance'; return render(); }
   if (a === 'sys-peer-eval') { teacherView = 'eval'; return render(); }
-  if (a === 'sys-logs') {
-    teacherView = 'logs';
-    if (c) loadLogsForCourse(c.id);
-    return render();
-  }
   if (a === 'goto-course-setup') {
     if (id) state.currentId = id;
     teacherView = 'course';
@@ -2917,6 +2974,16 @@ app.addEventListener('click', e => {
     localStorage.setItem(CURRENT_KEY, state.currentId);
     loadLogsForCourse(state.currentId);
     return render();
+  }
+  if (a === 'copy-course-link') {
+    const link = courseLink(id);
+    const done = () => alert('已複製本科目網址，可直接公布給該班級學生：\n' + link);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(done, () => alert(link));
+    } else {
+      alert(link);
+    }
+    return;
   }
   if (a === 'pick-course-node' || a === 'pick-course') {
     state.currentId = id || btn.value;

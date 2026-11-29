@@ -798,6 +798,7 @@ function courseTabBar(c) {
     <button class="course-tab-btn ${teacherView === 'logs' ? 'on' : ''}" data-act="goto-course-logs" data-id="${c.id}" title="檢視本科目異動日誌">
       📋 異動日誌${cached ? `<span class="sub-count">${cached.length}</span>` : ''}
     </button>
+    <button class="course-tab-btn ${teacherView === 'eval' ? 'on' : ''}" data-act="goto-course-eval" data-id="${c.id}" title="開放或關閉本科目組長期末組員貢獻度評分">⚖️ 期末評分</button>
   </div>`;
 }
 
@@ -2000,6 +2001,12 @@ app.addEventListener('click', e => {
     pendingScrollToSection = 'logs';
     localStorage.setItem(CURRENT_KEY, state.currentId);
     loadLogsForCourse(state.currentId);
+    return render();
+  }
+  if (a === 'goto-course-eval') {
+    if (id) state.currentId = id;
+    teacherView = 'eval';
+    localStorage.setItem(CURRENT_KEY, state.currentId);
     return render();
   }
   if (a === 'jump-to-section') {

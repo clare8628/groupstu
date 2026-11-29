@@ -5,7 +5,6 @@ const APP_VERSION = 'v2.7.0 (2026.10.05-1202)';   // 顯示於前台標題列（
 const CURRENT_KEY = 'groupstu_current_course';   // 僅記住「目前檢視哪一門課」，其餘資料都在伺服器
 const PREVIEW_KEY = 'groupstu_teacher_preview_mode'; // 記住老師切換之視角模式，重新整理不遺失
 const SIMULATED_LEADER_KEY = 'groupstu_teacher_simulated_leader'; // 記住老師挑選模擬之組別或組長
-const HOME_TAB_KEY = 'groupstu_home_tab'; // 前台方案 B：記住使用者上次所在首頁分頁
 const POLL_MS = 15000;   // 輪詢延長為 15 秒，降低 D1 消耗
 
 let state = {
@@ -20,7 +19,7 @@ let teacherSimulatedLeader = localStorage.getItem(SIMULATED_LEADER_KEY) || ''; /
 let busy = false;
 let pendingScrollToLogin = false;  // 透過本科目專屬網址開啟時，渲染後自動捲動至學生登入表單
 let viaCourseLink = false;  // 前台方案 A：是否透過本科目專屬網址（#/c/<id>）進站，決定首頁是否精簡
-let homeTab = localStorage.getItem(HOME_TAB_KEY) === 'info' ? 'info' : 'login';  // 前台方案 B：首頁分頁，'info'=公告與使用說明 | 'login'=登入/選課
+let pendingScrollToSection = null;  // 後台方案 C：點選工作區快捷列後，渲染後自動捲動至對應區塊 id（'ws-'+值）
 let lastSig = '';
 let courseLogsCache = {};   // 依課程快取異動日誌：{ [courseId]: logsArray }
 let logsLoading = false;    // 日誌讀取中狀態
@@ -1288,7 +1287,7 @@ function unassignedList(c) {
     : '<p class="file-path">全部學生皆已分組 Everyone is assigned.</p>'}</div>`;
 }
 
-function publicBoard({ withUnassigned = true } = {}) {
+function publicBoard({ withUnassigned = true, showCourseBanner = true } = {}) {
   const c = cur();
   const pool = c ? unassigned(c) : [];
   const self = me();
@@ -1317,6 +1316,7 @@ function publicBoard({ withUnassigned = true } = {}) {
         </div>` : ''}
     </div>
 
+    ${showCourseBanner ? `
     <!-- 顯眼呈顯目前選取的學年度科目 -->
     <div class="current-course-banner">
       <div class="banner-badge">目前選擇科目 Current Course</div>
@@ -1333,6 +1333,7 @@ function publicBoard({ withUnassigned = true } = {}) {
           </div>` : ''}
       </div>
     </div>
+    ` : ''}
 
     <!-- 學生登入區塊嵌入於此 -->
     ${loginMode === 'student' ? loginCard() : ''}
@@ -1585,12 +1586,17 @@ function simplifiedCourseLanding(c) {
   </div>`;
 }
 
-/* ---- 前台方案 B：首頁分頁列（公告與使用說明 ｜ 登入/選課） ---- */
-function homeTabBar() {
-  return `<div class="home-tab-bar" role="tablist">
-    <button type="button" class="home-tab-btn ${homeTab === 'login' ? 'on' : ''}" data-act="show-home-tab" data-tab="login">🎓 登入 / 選課</button>
-    <button type="button" class="home-tab-btn ${homeTab === 'info' ? 'on' : ''}" data-act="show-home-tab" data-tab="info">📢 公告與使用說明</button>
-  </div>`;
+/* ---- 前台方案 C：單頁手風琴——公告／使用說明預設收合只顯示摘要，「選課並登入」預設展開 ---- */
+function homeAccordionSection({ id, icon, title, peek, open, bodyHtml }) {
+  return `<details class="accordion-section" id="${id}" ${open ? 'open' : ''}>
+    <summary class="accordion-summary">
+      <span class="accordion-icon">${icon}</span>
+      <span class="accordion-title">${esc(title)}</span>
+      <span class="accordion-peek">${esc(peek)}</span>
+      <span class="accordion-caret">▾</span>
+    </summary>
+    <div class="accordion-body">${bodyHtml}</div>
+  </details>`;
 }
 
 function authScreen() {
@@ -1598,22 +1604,31 @@ function authScreen() {
   if (viaCourseLink && c) {
     return simplifiedCourseLanding(c);
   }
+  const notices = (c && Array.isArray(c.notices)) ? c.notices : [];
+  const latestNotice = notices.length ? notices[notices.length - 1] : null;
+  const bulletinPeek = latestNotice
+    ? `最新：${latestNotice.content.slice(0, 20)}${latestNotice.content.length > 20 ? '…' : ''}`
+    : '目前尚無公告';
+  const selectPeek = c ? courseLabel(c) : '尚未選擇科目';
   return `
   ${loginMode === 'teacher' ? loginCard() : ''}
-  <div class="home-flow">
-    ${homeTabBar()}
-    ${homeTab === 'info' ? `
-      ${bulletinBlock(c)}
-      ${howto()}
-    ` : `
-      <div class="home-main-layout">
-        ${courseTreePublic()}
-        <div class="flow-main">
-          ${courseSelectionBlock()}
-          ${publicBoard()}
+  <div class="home-flow home-accordion">
+    ${homeAccordionSection({
+      id: 'acc-bulletin', icon: '📢', title: '公告與使用說明', peek: bulletinPeek, open: false,
+      bodyHtml: `${bulletinBlock(c)}${howto()}`
+    })}
+    ${homeAccordionSection({
+      id: 'acc-select-login', icon: '🎓', title: '選課並登入', peek: selectPeek, open: true,
+      bodyHtml: `
+        <div class="home-main-layout">
+          ${courseTreePublic()}
+          <div class="flow-main">
+            ${courseSelectionBlock()}
+            ${publicBoard({ showCourseBanner: false })}
+          </div>
         </div>
-      </div>
-    `}
+      `
+    })}
   </div>`;
 }
 
@@ -1731,6 +1746,7 @@ function courseTree() {
 }
 
 /* ---- 後台方案 B：選定科目後，主內容區頂部的課程子功能分頁（取代原側邊欄子連結） ---- */
+/* ---- 後台方案 C：工作區頂部快捷列，點擊後在同一頁內捲動至對應區塊，不再整頁跳轉 ---- */
 function courseTabBar(c) {
   if (!c) return '';
   const cached = courseLogsCache && courseLogsCache[c.id];
@@ -1744,47 +1760,40 @@ function courseTabBar(c) {
   </div>`;
 }
 
-function teacherScreen() {
-  const c = cur();
-  let main;
-  if (teacherView === 'settings') {
-    main = teacherPasswordBlock();
-  } else if (teacherView === 'eval') {
-    main = teacherPeerEvalBlock(c);
-  } else if (teacherView === 'logs') {
-    main = teacherLogsScreen(c);
-  } else if (teacherView === 'attendance') {
-    main = teacherAttendanceDashboard(c);
-  } else if (teacherView === 'coursemgmt' && c) {
-    main = teacherCourseMgmt(c);
-  } else {
-    main = c ? teacherCourse(c) : teacherNoCourse();
-  }
-  const showCourseTabs = c && teacherView !== 'settings' && teacherView !== 'eval';
-  return `<div class="layout">${courseTree()}<main>${showCourseTabs ? courseTabBar(c) : ''}${main}</main></div>`;
+/* ---- 後台方案 C：常用操作釘選快捷列，快速捲動至「設定截止時間」「智慧自動分配」等高頻操作 ---- */
+function pinnedShortcutsBar(c) {
+  return `<div class="pinned-shortcuts-bar">
+    <span class="pinned-shortcuts-label">📌 常用捷徑 Pinned：</span>
+    <button type="button" class="pinned-shortcut-btn" data-act="jump-to-section" data-target="course-deadline-form">⏳ 設定截止時間</button>
+    <button type="button" class="pinned-shortcut-btn" data-act="jump-to-section" data-target="smart-alloc-card">⚡ 智慧自動分配</button>
+    <button type="button" class="pinned-shortcut-btn" data-act="jump-to-section" data-target="ws-attendance">📝 點名管理</button>
+    <button type="button" class="pinned-shortcut-btn" data-act="jump-to-section" data-target="ws-logs">📋 異動日誌</button>
+  </div>`;
 }
 
-function teacherLogsScreen(c) {
-  if (!c) {
-    return `
-    <div class="teacher-section">
-      <h2>📋 分組異動日誌 <small>Activity Log</small></h2>
-      <p class="file-path">請先從左側選擇或建立課程，即可檢視該課程的分組異動日誌。</p>
-    </div>`;
-  }
+/* ---- 後台方案 C：科目工作區——課程管理／分組管理／點名管理／異動日誌整合於同一頁多個區塊，以捲動取代整頁跳轉 ---- */
+function courseWorkspace(c) {
   return `
-  <div class="teacher-section" style="padding:1.2rem 1.5rem;margin-bottom:1rem;background:#fff;border-radius:8px;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
-    <div>
-      <h2 style="margin:0 0 0.35rem 0;">📋 分組異動日誌 <small>${esc(courseLabel(c))}</small></h2>
-      <p class="file-path" style="margin:0;">目前檢視：<b>${esc(c.year)} ${esc(c.subject)}</b> 的分組異動紀錄</p>
-    </div>
-    <div style="display:flex;gap:0.5rem;align-items:center;">
-      <button class="btn btn-secondary" data-act="goto-course-setup" data-id="${c.id}" style="margin:0;padding:0.45rem 1rem;font-size:0.88rem;">
-        ⚙️ 前往分組管理
-      </button>
-    </div>
-  </div>
-  ${activityLogsBlock(c)}`;
+  ${courseTabBar(c)}
+  ${pinnedShortcutsBar(c)}
+  <section id="ws-coursemgmt" class="workspace-section">${teacherCourseMgmt(c)}</section>
+  <section id="ws-course" class="workspace-section">${teacherCourse(c)}</section>
+  <section id="ws-attendance" class="workspace-section">${teacherAttendanceDashboard(c)}</section>
+  <section id="ws-logs" class="workspace-section">${activityLogsBlock(c)}</section>`;
+}
+
+function teacherScreen() {
+  const c = cur();
+  if (teacherView === 'settings') {
+    return `<div class="layout">${courseTree()}<main>${teacherPasswordBlock()}</main></div>`;
+  }
+  if (teacherView === 'eval') {
+    return `<div class="layout">${courseTree()}<main>${teacherPeerEvalBlock(c)}</main></div>`;
+  }
+  if (!c) {
+    return `<div class="layout">${courseTree()}<main>${teacherNoCourse()}</main></div>`;
+  }
+  return `<div class="layout">${courseTree()}<main>${courseWorkspace(c)}</main></div>`;
 }
 
 function teacherNoCourse() {
@@ -2110,7 +2119,7 @@ function teacherCourse(c) {
     <div class="grouping-cards-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:1.25rem;">
       
       <!-- 卡片 1: 🎲 智慧自動分配與截止管理 (Smart Automated Allocation & Deadline) -->
-      <div class="grouping-card smart-alloc" style="background:#f0f9ff;border:1.5px solid #bae6fd;border-radius:10px;padding:1.2rem;display:flex;flex-direction:column;justify-content:space-between;">
+      <div id="smart-alloc-card" class="grouping-card smart-alloc" style="background:#f0f9ff;border:1.5px solid #bae6fd;border-radius:10px;padding:1.2rem;display:flex;flex-direction:column;justify-content:space-between;">
         <div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.6rem;">
             <h3 style="margin:0;font-size:1.05rem;color:#0369a1;display:flex;align-items:center;gap:0.4rem;">
@@ -2123,7 +2132,7 @@ function teacherCourse(c) {
           </p>
 
           <!-- 截止時間表單 -->
-          <form data-act="set-course-deadline" class="grouping-deadline-bar" style="margin-bottom:0.75rem;padding:0.6rem 0.8rem;background:#fff;border:1px solid #e2e8f0;border-radius:8px;">
+          <form id="course-deadline-form" data-act="set-course-deadline" class="grouping-deadline-bar" style="margin-bottom:0.75rem;padding:0.6rem 0.8rem;background:#fff;border:1px solid #e2e8f0;border-radius:8px;">
             <label style="font-size:0.82rem;font-weight:600;color:#475569;">⏳ 全體分組截止時間：</label>
             <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-top:0.3rem;">
               <input type="datetime-local" name="deadline" value="${esc(c.deadline || '')}" style="padding:0.3rem 0.5rem;font-size:0.82rem;border:1px solid var(--border);border-radius:5px;">
@@ -2300,8 +2309,6 @@ function teacherCourse(c) {
         </div>
       </div>` : ''}
   </div>
-
-  ${activityLogsBlock(c)}
 
   <div class="roster-row">
     <div class="teacher-section">
@@ -2715,6 +2722,11 @@ function render() {
     const loginEl = document.getElementById('login');
     if (loginEl) loginEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
+  if (pendingScrollToSection) {
+    const target = document.getElementById('ws-' + pendingScrollToSection);
+    pendingScrollToSection = null;
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 }
 
 /* ===== Export ===== */
@@ -2960,42 +2972,47 @@ app.addEventListener('click', e => {
   if (a === 'show-student-login') {
     e.preventDefault();
     loginMode = loginMode === 'student' ? null : 'student';
-    if (loginMode === 'student') { homeTab = 'login'; localStorage.setItem(HOME_TAB_KEY, 'login'); }
+    if (loginMode === 'student') pendingScrollToLogin = true;
     return render();
   }
   if (a === 'close-login') { loginMode = null; return render(); }
   if (a === 'show-full-home') { viaCourseLink = false; return render(); }
-  if (a === 'show-home-tab') {
-    homeTab = btn.dataset.tab === 'info' ? 'info' : 'login';
-    localStorage.setItem(HOME_TAB_KEY, homeTab);
-    return render();
-  }
   if (a === 'sys-password') { teacherView = 'settings'; return render(); }
   if (a === 'sys-peer-eval') { teacherView = 'eval'; return render(); }
   if (a === 'goto-course-setup') {
     if (id) state.currentId = id;
     teacherView = 'course';
+    pendingScrollToSection = 'course';
     localStorage.setItem(CURRENT_KEY, state.currentId);
     return render();
   }
   if (a === 'goto-course-mgmt') {
     if (id) state.currentId = id;
     teacherView = 'coursemgmt';
+    pendingScrollToSection = 'coursemgmt';
     localStorage.setItem(CURRENT_KEY, state.currentId);
     return render();
   }
   if (a === 'goto-course-attendance') {
     if (id) state.currentId = id;
     teacherView = 'attendance';
+    pendingScrollToSection = 'attendance';
     localStorage.setItem(CURRENT_KEY, state.currentId);
     return render();
   }
   if (a === 'goto-course-logs') {
     if (id) state.currentId = id;
     teacherView = 'logs';
+    pendingScrollToSection = 'logs';
     localStorage.setItem(CURRENT_KEY, state.currentId);
     loadLogsForCourse(state.currentId);
     return render();
+  }
+  if (a === 'jump-to-section') {
+    e.preventDefault();
+    const target = document.getElementById(btn.dataset.target);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
   }
   if (a === 'copy-course-link') {
     const link = courseLink(id);

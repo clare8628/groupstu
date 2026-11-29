@@ -43,7 +43,8 @@
 ## 二、前台／後台改版規劃方案
 
 > **2026-11-28 更新**：老師已指示「前、後台都先使用 A 方案」，前台方案 A、後台方案 A 已實作完成（見下方「三」）。
-> **2026-11-29 更新**：老師已指示「前、後台都先使用 B 方案」，前台方案 B、後台方案 B 已實作完成（見下方「四」），在方案 A 的基礎上疊加。方案 C 維持規劃狀態，待後續評估。
+> **2026-11-29 更新（上午）**：老師已指示「前、後台都先使用 B 方案」，前台方案 B、後台方案 B 已實作完成（見下方「四」），在方案 A 的基礎上疊加。
+> **2026-11-29 更新（下午）**：老師已指示「前、後台都先使用 C 方案」，前台方案 C、後台方案 C 已實作完成（見下方「五」），取代方案 B 的分頁 UI，在方案 A 的基礎上疊加。
 
 這部分原為「規劃」而非程式異動——先盤點目前畫面結構找出具體問題點，再列出三個可選方向，待老師決定要採用哪個（或混合）之後再動工。
 
@@ -147,6 +148,39 @@
   1. 前台根網址：確認「登入 / 選課」「公告與使用說明」分頁切換正常、登入入口可見、分頁偏好可透過重新整理保留；
   2. 後台：確認側邊欄只列課程、選定科目後頂部分頁正常切換、右上角「系統設定」下拉選單可開啟並正確進入學期成績／密碼修改頁面；
   3. 確認既有分組資料（學生、組別、日誌）顯示與操作皆未受影響。
+
+## 五、前台／後台方案 C 已實作（2026-11-29 下午）
+
+### 前台方案 C（單頁手風琴，取代方案 B 的分頁）
+- 首頁改為手風琴結構（新增 `homeAccordionSection()`），以原生 `<details>`／`<summary>` 實作：
+  - 「📢 公告與使用說明」預設**收合**，摘要列顯示最新一筆公告前 20 字（無公告時顯示「目前尚無公告」）。
+  - 「🎓 選課並登入」預設**展開**，內含課程樹、課程選擇卡片與分組現況/登入表單，確保進站第一眼就看到重點。
+  - 移除方案 B 的 `homeTabBar()`／`homeTab` 分頁狀態與 `groupstu_home_tab` localStorage 記憶（分頁行為已被手風琴取代，不再需要記住「上次分頁」）。
+- **消除重複資訊**：原本「目前選擇科目」資訊會在 `courseSelectionBlock()`（Step 1 選擇結果卡）與 `publicBoard()`（分組現況橫幅）各顯示一次。`publicBoard()` 新增 `showCourseBanner` 參數（預設 `true`，保留教師後台／學生畫面原有顯示），前台首頁呼叫時傳入 `{ showCourseBanner: false }`，只保留 `courseSelectionBlock()` 那一份，不影響其他呼叫處。
+- 學生登入入口（nav 的「學生登入」按鈕）點擊後透過既有 `pendingScrollToLogin` 機制自動捲動至登入表單（表單所在的「選課並登入」手風琴區塊預設展開，不需額外強制展開邏輯）。
+- 修改檔案：`public/js/script.js`（`publicBoard()` 新增參數、新增 `homeAccordionSection()`、改寫 `authScreen()`、移除 `homeTabBar()`／`homeTab`／`HOME_TAB_KEY`、簡化 `show-student-login` 處理、移除 `show-home-tab` 處理）、`public/css/styles.css`（移除 `.home-tab-bar`／`.home-tab-btn`，新增 `.home-accordion`／`.accordion-section`／`.accordion-summary`／`.accordion-peek`／`.accordion-body` 等樣式）。
+
+### 後台方案 C（科目工作區 + 常用功能釘選，取代方案 B 的頂部分頁跳轉）
+- 新增 `courseWorkspace(c)`：選定科目後，課程管理／分組管理／點名管理／異動日誌四大功能**整合於同一頁**（各自包一層 `<section id="ws-coursemgmt|course|attendance|logs">`），不再是切換 `teacherView` 就整頁替換內容，而是捲動至對應區塊。
+- 原本的 `courseTabBar(c)`（方案 B 頂部分頁按鈕）保留原樣式與按鈕，但行為改為「快捷捲動」：點擊時既有的 `goto-course-mgmt`／`goto-course-setup`／`goto-course-attendance`／`goto-course-logs` 事件處理新增設定 `pendingScrollToSection`，`render()` 完成後會捲動到對應 `#ws-*` 區塊，而不是讓畫面整頁跳轉重排。
+- 新增 `pinnedShortcutsBar(c)`：頂部常用操作釘選快捷列，目前釘選老師最高頻的兩項操作（規劃文件原範例）「⏳ 設定截止時間」「⚡ 智慧自動分配」，以及「📝 點名管理」「📋 異動日誌」兩個區塊捷徑；點擊後透過新增的通用 `jump-to-section` 事件處理（純前端 DOM 捲動，不改變任何狀態／不觸發 `render()`）捲動至目標元素（`#course-deadline-form`、`#smart-alloc-card`、`#ws-attendance`、`#ws-logs`）。
+- **消除重複渲染**：原本「分組管理」畫面（`teacherCourse()`）底部已內嵌一份 `activityLogsBlock(c)`，且「異動日誌」畫面（`teacherLogsScreen()`）又是另一份幾乎一樣的日誌清單外加一層標題包裝。整合為工作區後，若兩者同時掛載在同一頁會造成 `log-search-input`／`log-filter-action`／`activity-log-table` 等 DOM id 重複、篩選功能失效。因此移除 `teacherCourse()` 內原本嵌入的 `activityLogsBlock(c)`，日誌只在工作區的 `#ws-logs` 區塊顯示一份；同時刪除已被取代、不再有任何呼叫處的 `teacherLogsScreen()` 函式。
+- `teacherView`（`'course'`／`'coursemgmt'`／`'attendance'`／`'logs'`）與對應的網址 hash（`#/<view>/<courseId>`）**完全未變動**：仍用於決定要捲動至哪個區塊、以及 bookmark／分享特定子功能網址，只是不再切換「顯示哪一塊內容」，而是「捲動到哪一塊」。
+- 修改檔案：`public/js/script.js`（新增 `courseWorkspace()`／`pinnedShortcutsBar()`、新增 `jump-to-section` 與 `pendingScrollToSection` 捲動邏輯、改寫 `teacherScreen()`、移除 `teacherLogsScreen()`、移除 `teacherCourse()` 內重複的 `activityLogsBlock(c)`、於 `smart-alloc-card`／`course-deadline-form` 補上錨點 id）、`public/css/styles.css`（新增 `.pinned-shortcuts-bar`／`.pinned-shortcut-btn`／`.workspace-section`）。
+
+### 本次改動與資料安全
+- 本次（方案 C）改動範圍限定於畫面渲染/導覽邏輯（`authScreen`／`publicBoard`／`teacherScreen`／`courseWorkspace` 等渲染函式與對應事件處理的 `teacherView`/`pendingScrollToSection` 狀態賦值），**未新增、修改或刪除任何** `state.courses`／`state.students`／`state.groups`／`attendanceRecords`／`attendanceSessions` 等分組與點名資料的讀寫邏輯，也未變動任何既有的 `data-act` 寫入類事件處理（新增/刪除學生、新增/清空/重建組別、分配、點名、評分等）。已完成 `git diff` 掃描確認改動內容僅為渲染與導覽層級，既有已分組資料不受影響。
+
+### 驗證結果
+- `node --check public/js/script.js` 通過；CSS 括號配對correct（開/閉括號數相等）。
+- 已人工追蹤確認：
+  - 前台首頁手風琴的 `open`／收合狀態由 `authScreen()` 每次重新渲染時依固定規則決定（公告收合、選課展開），不依賴瀏覽器保留的 `<details>` 狀態，因此任何資料變動觸發 `render()` 後仍維持預期的預設展開/收合狀態。
+  - 後台工作區的四個 `<section id="ws-*">` 同時掛載於 DOM 時，透過逐一檢查所有模板內的硬編碼 `id="..."` 屬性，確認除既有的 `id="login"`（`loginCard()` 內學生/老師兩分支互斥，不會同時渲染）外無其他重複 id，日誌篩選（`log-search-input`／`log-filter-action`）等既有以 `id` 存取 DOM 的邏輯不受影響。
+  - `TEACHER_VIEWS`／`COURSE_VIEWS`／`hashFromState()`／`applyHash()` 完全未修改，既有可分享的後台網址（如 `#/logs/<courseId>`）行為不變，只是開啟後改為捲動定位而非整頁替換。
+- 本機無 `wrangler`／Cloudflare D1 binding，尚未實機瀏覽器測試，建議上線前以 `wrangler dev` 或 `mydeploy` skill 實際開啟一次：
+  1. 前台根網址：確認「選課並登入」預設展開、「公告與使用說明」預設收合且摘要文字正確、點擊摘要列可展開/收合、nav 學生登入可正確捲動至登入表單；
+  2. 後台：選定科目後確認頂部快捷列與釘選快捷列都能正確捲動至對應區塊（課程管理／分組管理／點名管理／異動日誌／截止時間表單／智慧自動分配卡片），且捲動時原本資料顯示正常、不重複；
+  3. 確認既有分組資料（學生、組別、點名紀錄、日誌）顯示與操作皆未受影響。
 
 ## 驗證結果
 - 專案為純原生 HTML/CSS/JS + Cloudflare Worker，未設定 `package.json`、測試框架或 CI pipeline，因此沒有可執行的自動化測試或型別檢查。

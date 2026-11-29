@@ -124,58 +124,6 @@ async function ensureGroupSchema(db) {
     await db.prepare('ALTER TABLE courses ADD COLUMN deadline_triggered INTEGER NOT NULL DEFAULT 0').run();
   } catch (_) {}
   try {
-    await db.prepare(`CREATE TABLE IF NOT EXISTS attendance_sessions (
-      id          TEXT NOT NULL,
-      course_id   TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-      date        TEXT NOT NULL DEFAULT '',
-      time_slot   TEXT NOT NULL DEFAULT '',
-      name        TEXT NOT NULL DEFAULT '',
-      created_at  INTEGER NOT NULL,
-      PRIMARY KEY (course_id, id)
-    )`).run();
-  } catch (_) {}
-  try {
-    await db.prepare('CREATE INDEX IF NOT EXISTS idx_attendance_sessions_course ON attendance_sessions(course_id, date DESC)').run();
-  } catch (_) {}
-  try {
-    await db.prepare(`CREATE TABLE IF NOT EXISTS attendance_records (
-      course_id      TEXT NOT NULL,
-      session_id     TEXT NOT NULL,
-      student_id     TEXT NOT NULL,
-      group_id       TEXT NOT NULL DEFAULT '',
-      status         TEXT NOT NULL DEFAULT 'present',
-      marked_by_id   TEXT NOT NULL DEFAULT '',
-      marked_by_name TEXT NOT NULL DEFAULT '',
-      created_at     INTEGER NOT NULL DEFAULT 0,
-      updated_at     INTEGER NOT NULL,
-      PRIMARY KEY (course_id, session_id, student_id)
-    )`).run();
-  } catch (_) {}
-  try {
-    await db.prepare('CREATE INDEX IF NOT EXISTS idx_attendance_records_session ON attendance_records(course_id, session_id)').run();
-  } catch (_) {}
-  try {
-    await db.prepare(`CREATE TABLE IF NOT EXISTS attendance_unlocks (
-      course_id  TEXT NOT NULL,
-      session_id TEXT NOT NULL,
-      group_id   TEXT NOT NULL DEFAULT '',
-      deadline   TEXT NOT NULL DEFAULT '',
-      created_at INTEGER NOT NULL,
-      PRIMARY KEY (course_id, session_id, group_id)
-    )`).run();
-  } catch (_) {}
-  try {
-    await db.prepare(`CREATE TABLE IF NOT EXISTS attendance_delegates (
-      course_id     TEXT NOT NULL,
-      session_id    TEXT NOT NULL,
-      group_id      TEXT NOT NULL,
-      delegate_id   TEXT NOT NULL,
-      delegate_name TEXT NOT NULL DEFAULT '',
-      created_at    INTEGER NOT NULL,
-      PRIMARY KEY (course_id, session_id, group_id, delegate_id)
-    )`).run();
-  } catch (_) {}
-  try {
     await cleanupDuplicateAndEmptyGroups(db);
   } catch (_) {}
   _ensuredGroupSchema = true;
@@ -314,8 +262,6 @@ export async function cleanupDuplicateAndEmptyGroups(db, specificCourseId = null
     if (idsArray.length > 0) {
       for (const gid of idsArray) {
         stmts.push(db.prepare('DELETE FROM groups WHERE course_id = ? AND id = ?').bind(c.id, gid));
-        stmts.push(db.prepare('DELETE FROM attendance_unlocks WHERE course_id = ? AND group_id = ?').bind(c.id, gid));
-        stmts.push(db.prepare('DELETE FROM attendance_delegates WHERE course_id = ? AND group_id = ?').bind(c.id, gid));
       }
       totalRemoved += idsArray.length;
     }
@@ -415,34 +361,6 @@ const RAW_CACHE_TTL = 4000; // 4 秒記憶體快取，收斂課堂尖峰瞬間�
 export function invalidateStateCache() {
   _cachedRawCourses = null;
   _cachedRawTime = 0;
-}
-
-/* ===== 點名核心輔助演算法 ===== */
-export const todayDateStr = () => {
-  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
-};
-
-export function isDailySession(session) {
-  if (!session) return false;
-  if (session.isDaily) return true;
-  if (session.id && String(session.id).startsWith('daily-')) return true;
-  if (session.name === '一般日常點名' || session.name === '日常點名') return true;
-  return false;
-}
-
-export function attendanceUnlockFor(unlocks = [], sessionId, groupId) {
-  const now = Date.now();
-  return (unlocks || []).find(u =>
-    u.sessionId === sessionId
-    && (u.groupId === groupId || u.groupId === '')
-    && (!u.deadline || new Date(u.deadline).getTime() > now)
-  ) || null;
-}
-
-export function isAttendanceEditable(session, unlocks = [], groupId = '') {
-  if (!session) return false;
-  if (session.date === todayDateStr()) return true;
-  return !!attendanceUnlockFor(unlocks, session.id, groupId);
 }
 
 export async function addLog(db, courseId, operator, action, details) {
@@ -562,16 +480,12 @@ export async function loadState(db) {
   }
 
   await ensureGroupSchema(db);
-  const [courses, groups, students, snapshots, notices, attSessions, attRecords, attUnlocks, attDelegates] = await Promise.all([
+  const [courses, groups, students, snapshots, notices] = await Promise.all([
     db.prepare('SELECT * FROM courses ORDER BY year DESC, created_at ASC').all().catch(() => ({ results: [] })),
     db.prepare('SELECT * FROM groups ORDER BY seq ASC').all().catch(() => ({ results: [] })),
     db.prepare('SELECT * FROM students ORDER BY seq ASC').all().catch(() => ({ results: [] })),
     db.prepare('SELECT course_id FROM group_snapshots').all().catch(() => ({ results: [] })),
     db.prepare('SELECT * FROM notices ORDER BY created_at DESC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM attendance_sessions ORDER BY date DESC, created_at DESC').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM attendance_records').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM attendance_unlocks').all().catch(() => ({ results: [] })),
-    db.prepare('SELECT * FROM attendance_delegates').all().catch(() => ({ results: [] })),
   ]);
 
   // 自動檢測組別編號異常：同名重複、空組或序號缺號中斷，即時自動自癒修復
@@ -619,10 +533,6 @@ export async function loadState(db) {
   const allGroups = (groups && groups.results) || [];
   const allStudents = (students && students.results) || [];
   const allNotices = (notices && notices.results) || [];
-  const allSessions = (attSessions && attSessions.results) || [];
-  const allRecords = (attRecords && attRecords.results) || [];
-  const allUnlocks = (attUnlocks && attUnlocks.results) || [];
-  const allDelegates = (attDelegates && attDelegates.results) || [];
 
   const result = courseList.map(c => {
     const courseGroups = allGroups.filter(g => g.course_id === c.id).map(g => ({
@@ -655,48 +565,6 @@ export async function loadState(db) {
       .filter(n => n.course_id === c.id)
       .map(n => ({ id: n.id, content: n.content, time: n.time_str || '' }));
 
-    const courseSessions = allSessions
-      .filter(s => s.course_id === c.id)
-      .map(s => ({
-        id: s.id,
-        date: s.date,
-        timeSlot: s.time_slot || '',
-        name: s.name || '',
-        isDaily: s.id.startsWith('daily-') || s.name === '一般日常點名' || s.name === '日常點名',
-        createdAt: s.created_at || 0,
-      }));
-
-    const courseRecords = allRecords
-      .filter(r => r.course_id === c.id)
-      .map(r => ({
-        sessionId: r.session_id,
-        studentId: r.student_id,
-        groupId: r.group_id || '',
-        status: r.status || 'present',
-        markedById: r.marked_by_id || '',
-        markedByName: r.marked_by_name || '',
-        createdAt: r.created_at || 0,
-        updatedAt: r.updated_at || r.created_at || 0,
-      }));
-
-    const courseUnlocks = allUnlocks
-      .filter(u => u.course_id === c.id)
-      .map(u => ({
-        sessionId: u.session_id,
-        groupId: u.group_id || '',
-        deadline: u.deadline || '',
-        createdAt: u.created_at || 0,
-      }));
-
-    const courseDelegates = allDelegates
-      .filter(d => d.course_id === c.id)
-      .map(d => ({
-        sessionId: d.session_id,
-        groupId: d.group_id,
-        delegateId: d.delegate_id,
-        delegateName: d.delegate_name || '',
-        createdAt: d.created_at || 0,
-      }));
     // 計算每位同學的調分結果
     const courseObj = {
       id: c.id, year: c.year, subject: c.subject,
@@ -707,10 +575,6 @@ export async function loadState(db) {
       hasSnapshot: snapshotSet.has(c.id),
       groups: courseGroups,
       students: courseStudents,
-      attendanceSessions: courseSessions,
-      attendanceRecords: courseRecords,
-      attendanceUnlocks: courseUnlocks,
-      attendanceDelegates: courseDelegates,
     };
 
     courseStudents.forEach(s => {
@@ -913,18 +777,12 @@ export async function publicize(db, env, courses, session) {
   const out = [];
   for (const c of courses) {
     let leaderGroupId = null;
-    let myGroupId = null;
-    const delegatedGroupIds = new Set();
 
     if (selfId && c.id === selfCourse) {
       const selfRec = c.students.find(s => s.id === selfId);
       if (selfRec) {
-        myGroupId = selfRec.groupId;
         if (selfRec.isLeader && selfRec.groupId) leaderGroupId = selfRec.groupId;
       }
-      (c.attendanceDelegates || []).forEach(d => {
-        if (d.delegateId === selfId) delegatedGroupIds.add(d.groupId);
-      });
     }
 
     const students = [];
@@ -940,24 +798,10 @@ export async function publicize(db, env, courses, session) {
       });
     }
 
-    // 處理出缺席紀錄遮蔽：本人、所屬組別或被授權代理之組別可看見完整學號；其餘遮蔽以保障隱私
-    const attendanceRecords = (c.attendanceRecords || []).map(r => {
-      const canSeeRaw = (selfId && c.id === selfCourse) && (
-        r.studentId === selfId ||
-        (myGroupId && r.groupId === myGroupId) ||
-        delegatedGroupIds.has(r.groupId)
-      );
-      return {
-        ...r,
-        studentId: canSeeRaw ? r.studentId : maskId(r.studentId),
-      };
-    });
-
     const { logs, ...courseWithoutLogs } = c;
     out.push({
       ...courseWithoutLogs,
       students,
-      attendanceRecords,
     });
   }
   return out;

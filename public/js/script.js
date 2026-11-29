@@ -5,6 +5,7 @@ const APP_VERSION = 'v2.7.0 (2026.10.05-1202)';   // 顯示於前台標題列（
 const CURRENT_KEY = 'groupstu_current_course';   // 僅記住「目前檢視哪一門課」，其餘資料都在伺服器
 const PREVIEW_KEY = 'groupstu_teacher_preview_mode'; // 記住老師切換之視角模式，重新整理不遺失
 const SIMULATED_LEADER_KEY = 'groupstu_teacher_simulated_leader'; // 記住老師挑選模擬之組別或組長
+const HOME_TAB_KEY = 'groupstu_home_tab'; // 前台方案 B：記住使用者上次所在首頁分頁
 const POLL_MS = 15000;   // 輪詢延長為 15 秒，降低 D1 消耗
 
 let state = {
@@ -19,6 +20,7 @@ let teacherSimulatedLeader = localStorage.getItem(SIMULATED_LEADER_KEY) || ''; /
 let busy = false;
 let pendingScrollToLogin = false;  // 透過本科目專屬網址開啟時，渲染後自動捲動至學生登入表單
 let viaCourseLink = false;  // 前台方案 A：是否透過本科目專屬網址（#/c/<id>）進站，決定首頁是否精簡
+let homeTab = localStorage.getItem(HOME_TAB_KEY) === 'info' ? 'info' : 'login';  // 前台方案 B：首頁分頁，'info'=公告與使用說明 | 'login'=登入/選課
 let lastSig = '';
 let courseLogsCache = {};   // 依課程快取異動日誌：{ [courseId]: logsArray }
 let logsLoading = false;    // 日誌讀取中狀態
@@ -1410,6 +1412,17 @@ function publicBoard({ withUnassigned = true } = {}) {
 }
 
 /* ===== Screens ===== */
+/* ---- 後台方案 B：全域設定（學期成績、更改密碼）移至右上角下拉選單，與課程功能分開 ---- */
+function sysSettingsDropdown() {
+  return `<details class="sys-settings-dropdown">
+    <summary class="tab-btn sys-settings-summary">⚙️ 系統設定 System settings</summary>
+    <div class="sys-settings-menu">
+      <button type="button" class="sys-settings-item ${teacherView === 'eval' ? 'on' : ''}" data-act="sys-peer-eval">⚖️ 學期成績加減分與組長評分控制</button>
+      <button type="button" class="sys-settings-item ${teacherView === 'settings' ? 'on' : ''}" data-act="sys-password">🔑 更改管理者密碼</button>
+    </div>
+  </details>`;
+}
+
 function nav() {
   const c = cur();
   let right = '';
@@ -1430,6 +1443,7 @@ function nav() {
             </button>
           </div>
         </div>
+        ${teacherPreviewMode === 'admin' ? sysSettingsDropdown() : ''}
         <span class="who">老師 Teacher</span>
         <button class="tab-btn" data-act="logout">登出 Logout</button>
       `;
@@ -1571,6 +1585,14 @@ function simplifiedCourseLanding(c) {
   </div>`;
 }
 
+/* ---- 前台方案 B：首頁分頁列（公告與使用說明 ｜ 登入/選課） ---- */
+function homeTabBar() {
+  return `<div class="home-tab-bar" role="tablist">
+    <button type="button" class="home-tab-btn ${homeTab === 'login' ? 'on' : ''}" data-act="show-home-tab" data-tab="login">🎓 登入 / 選課</button>
+    <button type="button" class="home-tab-btn ${homeTab === 'info' ? 'on' : ''}" data-act="show-home-tab" data-tab="info">📢 公告與使用說明</button>
+  </div>`;
+}
+
 function authScreen() {
   const c = cur();
   if (viaCourseLink && c) {
@@ -1579,15 +1601,19 @@ function authScreen() {
   return `
   ${loginMode === 'teacher' ? loginCard() : ''}
   <div class="home-flow">
-    ${bulletinBlock(c)}
-    ${howto()}
-    <div class="home-main-layout">
-      ${courseTreePublic()}
-      <div class="flow-main">
-        ${courseSelectionBlock()}
-        ${publicBoard()}
+    ${homeTabBar()}
+    ${homeTab === 'info' ? `
+      ${bulletinBlock(c)}
+      ${howto()}
+    ` : `
+      <div class="home-main-layout">
+        ${courseTreePublic()}
+        <div class="flow-main">
+          ${courseSelectionBlock()}
+          ${publicBoard()}
+        </div>
       </div>
-    </div>
+    `}
   </div>`;
 }
 
@@ -1675,7 +1701,7 @@ function courseTreePublic() {
   </aside>`;
 }
 
-/* ---- 後台：左側課程樹 ---- */
+/* ---- 後台方案 B：左側課程樹只負責「選科目」，不再放課程子功能連結，避免切換科目時版面跳動 ---- */
 function courseTree() {
   const byYear = {};
   state.courses.forEach(c => {
@@ -1691,46 +1717,31 @@ function courseTree() {
         <div class="tree-year-label">${esc(y)}</div>
         <ul>${byYear[y].map(c => {
           const isSelected = state.currentId === c.id;
-          const cached = courseLogsCache && courseLogsCache[c.id];
           return `
-          <li class="${isSelected && (teacherView === 'course' || teacherView === 'coursemgmt' || teacherView === 'attendance' || teacherView === 'logs') ? 'active' : ''}">
+          <li class="${isSelected ? 'active' : ''}">
             <button data-act="pick-course-node" data-id="${c.id}" class="tree-course-main-btn">
               ${esc(c.subject || '（未命名科目）')}
               <span class="count">${c.students.length} 人 / ${c.groups.length} 組</span>
             </button>
-            ${isSelected ? `
-              <div class="tree-sub-links">
-                <button class="tree-sub-btn ${teacherView === 'coursemgmt' ? 'on' : ''}" data-act="goto-course-mgmt" data-id="${c.id}" title="課程設定與刪除">
-                  <span>⚙️ 課程管理</span>
-                </button>
-                <button class="tree-sub-btn ${teacherView === 'course' ? 'on' : ''}" data-act="goto-course-setup" data-id="${c.id}" title="進入分組管理">
-                  <span>👥 分組管理</span>
-                </button>
-                <button class="tree-sub-btn ${teacherView === 'attendance' ? 'on' : ''}" data-act="goto-course-attendance" data-id="${c.id}" title="點名時段與出勤監控">
-                  <span>📝 點名管理</span>
-                </button>
-                <button class="tree-sub-btn ${teacherView === 'logs' ? 'on' : ''}" data-act="goto-course-logs" data-id="${c.id}" title="檢視本科目異動日誌">
-                  <span>📋 異動日誌</span>
-                  ${cached ? `<span class="sub-count">${cached.length}</span>` : ''}
-                </button>
-              </div>
-            ` : ''}
           </li>`;
         }).join('')}</ul>
       </div>`).join('') : '<p class="file-path">尚無課程，請於右側「課程設定」建立。</p>'}
     <button class="btn btn-secondary" data-act="new-course">＋ 新增課程 New course</button>
-    <div class="tree-year tree-sys">
-      <div class="tree-year-label">系統設定 System settings</div>
-      <ul>
-        <li class="${teacherView === 'eval' ? 'active' : ''}">
-          <button data-act="sys-peer-eval">學期成績加減分與組長評分控制<span class="count">Peer evaluation</span></button>
-        </li>
-        <li class="${teacherView === 'settings' ? 'active' : ''}">
-          <button data-act="sys-password">更改管理者密碼<span class="count">Change admin password</span></button>
-        </li>
-      </ul>
-    </div>
   </aside>`;
+}
+
+/* ---- 後台方案 B：選定科目後，主內容區頂部的課程子功能分頁（取代原側邊欄子連結） ---- */
+function courseTabBar(c) {
+  if (!c) return '';
+  const cached = courseLogsCache && courseLogsCache[c.id];
+  return `<div class="course-tab-bar">
+    <button class="course-tab-btn ${teacherView === 'coursemgmt' ? 'on' : ''}" data-act="goto-course-mgmt" data-id="${c.id}" title="課程設定與刪除">⚙️ 課程管理</button>
+    <button class="course-tab-btn ${teacherView === 'course' ? 'on' : ''}" data-act="goto-course-setup" data-id="${c.id}" title="進入分組管理">👥 分組管理</button>
+    <button class="course-tab-btn ${teacherView === 'attendance' ? 'on' : ''}" data-act="goto-course-attendance" data-id="${c.id}" title="點名時段與出勤監控">📝 點名管理</button>
+    <button class="course-tab-btn ${teacherView === 'logs' ? 'on' : ''}" data-act="goto-course-logs" data-id="${c.id}" title="檢視本科目異動日誌">
+      📋 異動日誌${cached ? `<span class="sub-count">${cached.length}</span>` : ''}
+    </button>
+  </div>`;
 }
 
 function teacherScreen() {
@@ -1749,7 +1760,8 @@ function teacherScreen() {
   } else {
     main = c ? teacherCourse(c) : teacherNoCourse();
   }
-  return `<div class="layout">${courseTree()}<main>${main}</main></div>`;
+  const showCourseTabs = c && teacherView !== 'settings' && teacherView !== 'eval';
+  return `<div class="layout">${courseTree()}<main>${showCourseTabs ? courseTabBar(c) : ''}${main}</main></div>`;
 }
 
 function teacherLogsScreen(c) {
@@ -2945,9 +2957,19 @@ app.addEventListener('click', e => {
     });
   }
   if (a === 'show-teacher-login') { e.preventDefault(); loginMode = loginMode === 'teacher' ? null : 'teacher'; return render(); }
-  if (a === 'show-student-login') { e.preventDefault(); loginMode = loginMode === 'student' ? null : 'student'; return render(); }
+  if (a === 'show-student-login') {
+    e.preventDefault();
+    loginMode = loginMode === 'student' ? null : 'student';
+    if (loginMode === 'student') { homeTab = 'login'; localStorage.setItem(HOME_TAB_KEY, 'login'); }
+    return render();
+  }
   if (a === 'close-login') { loginMode = null; return render(); }
   if (a === 'show-full-home') { viaCourseLink = false; return render(); }
+  if (a === 'show-home-tab') {
+    homeTab = btn.dataset.tab === 'info' ? 'info' : 'login';
+    localStorage.setItem(HOME_TAB_KEY, homeTab);
+    return render();
+  }
   if (a === 'sys-password') { teacherView = 'settings'; return render(); }
   if (a === 'sys-peer-eval') { teacherView = 'eval'; return render(); }
   if (a === 'goto-course-setup') {

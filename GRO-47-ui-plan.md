@@ -42,7 +42,8 @@
 
 ## 二、前台／後台改版規劃方案
 
-> **2026-11-28 更新**：老師已指示「前、後台都先使用 A 方案」，前台方案 A、後台方案 A 已實作完成（見下方「已實作」段落）。B／C 方案維持規劃狀態，待後續評估。
+> **2026-11-28 更新**：老師已指示「前、後台都先使用 A 方案」，前台方案 A、後台方案 A 已實作完成（見下方「三」）。
+> **2026-11-29 更新**：老師已指示「前、後台都先使用 B 方案」，前台方案 B、後台方案 B 已實作完成（見下方「四」），在方案 A 的基礎上疊加。方案 C 維持規劃狀態，待後續評估。
 
 這部分原為「規劃」而非程式異動——先盤點目前畫面結構找出具體問題點，再列出三個可選方向，待老師決定要採用哪個（或混合）之後再動工。
 
@@ -122,6 +123,30 @@
 - 本機無 `wrangler`／Cloudflare D1 binding，尚未實機瀏覽器測試；建議上線前以 `wrangler dev` 或 `mydeploy` skill 實際開啟根網址與專屬網址各一次，確認學生登入入口、精簡首頁切換與後台側邊欄顯示皆正常，且既有分組資料未受影響。
 
 ---
+
+## 四、前台／後台方案 B 已實作（2026-11-29）
+
+### 前台方案 B
+- 首頁拆成兩個分頁（新增 `homeTabBar()`）：「🎓 登入 / 選課」「📢 公告與使用說明」，使用者進站先選要做什麼，不必整頁從上往下捲。
+- 新增狀態 `homeTab`（'login' | 'info'），透過 `localStorage`（`groupstu_home_tab`）記住使用者上次所在分頁；預設為「登入 / 選課」分頁，確保學生登入入口一進站就可見。
+- nav 的「學生登入」按鈕點擊時會自動切回「登入 / 選課」分頁，確保登入表單可見。
+- 透過本科目專屬網址（`#/c/<courseId>`）進站的精簡首頁（方案 A 的 `simplifiedCourseLanding()`）不受影響，仍維持原樣。
+- 修改檔案：`public/js/script.js`（新增 `homeTabBar()`、改寫 `authScreen()`、新增 `show-home-tab` 事件處理、調整 `show-student-login` 處理）、`public/css/styles.css`（新增 `.home-tab-bar`／`.home-tab-btn`）。
+
+### 後台方案 B
+- 側邊欄 `courseTree()` 改為只負責「選科目」，移除原本點選科目後展開的課程子功能連結，避免切換科目時側邊欄高度跳動。
+- 新增 `courseTabBar(c)`：選定科目後，主內容區最上方固定顯示一排分頁（⚙️ 課程管理｜👥 分組管理｜📝 點名管理｜📋 異動日誌），由 `teacherScreen()` 在非系統設定頁面時插入；切換分頁不影響側邊欄版面。
+- 全域設定（學期成績加減分、更改管理者密碼）移到右上角「⚙️ 系統設定」下拉選單（新增 `sysSettingsDropdown()`，使用原生 `<details>`／`<summary>`），只在老師後台管理檢視（非前台／組長預覽模式）時顯示，與課程功能完全分開。
+- 修改檔案：`public/js/script.js`（改寫 `courseTree()`、新增 `courseTabBar()`／`sysSettingsDropdown()`、調整 `teacherScreen()`／`nav()`）、`public/css/styles.css`（移除已不再使用的 `.tree-sub-links`／`.tree-sub-btn`／`.tree-sys`，新增 `.course-tab-bar`／`.course-tab-btn`／`.sys-settings-dropdown` 等樣式）。
+
+### 驗證
+- `node --check public/js/script.js` 通過。
+- 已確認本次改動（`git diff`）完全未出現對 `state.courses`／`state.students`／`state.groups` 等資料結構的新增或刪除寫入，只調整導覽按鈕位置與畫面渲染邏輯，既有已分組資料不受影響。
+- 已人工追蹤：`goto-course-mgmt`／`goto-course-setup`／`goto-course-attendance`／`goto-course-logs`／`sys-peer-eval`／`sys-password` 等既有事件處理（`data-act`）完全未更動，只是把對應按鈕從側邊欄移到新的頂部分頁／右上角下拉選單，點擊行為不變。
+- 本機無 `wrangler`／D1 binding，尚未實機瀏覽器測試，建議上線前以 `wrangler dev` 或 `mydeploy` skill 實際開啟一次：
+  1. 前台根網址：確認「登入 / 選課」「公告與使用說明」分頁切換正常、登入入口可見、分頁偏好可透過重新整理保留；
+  2. 後台：確認側邊欄只列課程、選定科目後頂部分頁正常切換、右上角「系統設定」下拉選單可開啟並正確進入學期成績／密碼修改頁面；
+  3. 確認既有分組資料（學生、組別、日誌）顯示與操作皆未受影響。
 
 ## 驗證結果
 - 專案為純原生 HTML/CSS/JS + Cloudflare Worker，未設定 `package.json`、測試框架或 CI pipeline，因此沒有可執行的自動化測試或型別檢查。

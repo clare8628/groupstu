@@ -9,6 +9,7 @@ import {
   parseGroupNumber, getNextAvailableGroupNumbers, cleanupDuplicateAndEmptyGroups,
   renumberGroupsSequentially,
 } from './lib.js';
+import { buildXlsx } from './xlsx.js';
 
 // 短暫記憶體快取防護（針對公開未登入/學生輪詢，有效緩解 D1 讀取消耗）
 let _stateCache = null;
@@ -40,6 +41,55 @@ export async function handleState(request, env, db) {
   }
 
   return json({ courses: publicCourses, session, version: API_VERSION });
+}
+
+/* GET /api/export/peer-eval?courseId=xxx — 老師後台下載全班（含無組長組別）期末組員貢獻度評分 Excel */
+export async function handlePeerEvalExport(request, env, db, url) {
+  const session = await readSession(db, env, request);
+  if (!session || session.role !== 'teacher') return bad('需要老師權限 Teacher only', 403);
+  const courseId = url.searchParams.get('courseId');
+  if (!courseId) return bad('缺少 courseId', 400);
+  const courses = await loadState(db);
+  const c = courses.find(x => x.id === courseId);
+  if (!c) return bad('課程不存在 Course not found', 404);
+
+  const rank = s => s.isLeader ? 0 : s.isVice ? 1 : 2;
+  const groupSeq = new Map(c.groups.map((g, i) => [g.id, i]));
+  const sortedStudents = [...c.students].sort((a, b) => {
+    const ga = a.groupId && groupSeq.has(a.groupId) ? groupSeq.get(a.groupId) : 999;
+    const gb = b.groupId && groupSeq.has(b.groupId) ? groupSeq.get(b.groupId) : 999;
+    if (ga !== gb) return ga - gb;
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    return String(a.id).localeCompare(String(b.id));
+  });
+
+  const headers = ['學號', '姓名', '組別', '角色', '評分組長', '評分時間', '加分', '備註'];
+  const rows = sortedStudents.map(s => {
+    const g = c.groups.find(x => x.id === s.groupId);
+    const lead = g ? c.students.find(x => x.groupId === g.id && x.isLeader) : null;
+    const adj = s.adjustment || {};
+    return [
+      s.id,
+      s.name,
+      g ? g.name : '（未分組）',
+      s.isLeader ? '組長' : s.isVice ? '副組長' : '組員',
+      lead ? `${lead.name} (${lead.id})` : '（無組長）',
+      (g && g.peerEvalSubmitted) ? (g.peerEvalSubmittedAt || '') : '',
+      typeof adj.score === 'number' ? adj.score : 0,
+      adj.reason || '',
+    ];
+  });
+
+  const bytes = buildXlsx('期末評分', headers, rows, [10, 12, 10, 8, 20, 20, 8, 42]);
+  const fileNameBase = `期末組員貢獻度評分_${c.year || ''}${c.subject || ''}`.replace(/[\\/:*?"<>|]/g, '');
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-disposition': `attachment; filename="peer-eval.xlsx"; filename*=UTF-8''${encodeURIComponent(fileNameBase)}.xlsx`,
+      'cache-control': 'no-store',
+    },
+  });
 }
 
 /* POST /api/action — 所有異動，依角色驗證 */
@@ -272,8 +322,8 @@ export async function handleAction(request, env, db, body) {
       ];
 
       for (const g of snapGroups) {
-        stmts.push(db.prepare('INSERT INTO groups (id, course_id, name, seq, allow_edit, edit_deadline, peer_eval_open, peer_eval_deadline, peer_eval_submitted) VALUES (?,?,?,?,?,?,?,?,?)')
-          .bind(g.id, c.id, g.name, g.seq || 0, g.allow_edit ? 1 : 0, g.edit_deadline || '', g.peer_eval_open ? 1 : 0, g.peer_eval_deadline || '', g.peer_eval_submitted ? 1 : 0));
+        stmts.push(db.prepare('INSERT INTO groups (id, course_id, name, seq, allow_edit, edit_deadline, peer_eval_open, peer_eval_deadline, peer_eval_submitted, peer_eval_submitted_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+          .bind(g.id, c.id, g.name, g.seq || 0, g.allow_edit ? 1 : 0, g.edit_deadline || '', g.peer_eval_open ? 1 : 0, g.peer_eval_deadline || '', g.peer_eval_submitted ? 1 : 0, g.peer_eval_submitted_at || ''));
       }
 
       for (const s of snapStudents) {
@@ -530,8 +580,9 @@ export async function handleAction(request, env, db, body) {
         .bind(bonus, comment, c.id, target.id));
     }
     // 標記該組組長已完成送出評分
-    stmts.push(db.prepare('UPDATE groups SET peer_eval_submitted=1 WHERE course_id=? AND id=?')
-      .bind(c.id, self.groupId));
+    const submittedAtStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    stmts.push(db.prepare('UPDATE groups SET peer_eval_submitted=1, peer_eval_submitted_at=? WHERE course_id=? AND id=?')
+      .bind(submittedAtStr, c.id, self.groupId));
     if (stmts.length) await db.batch(stmts);
     const groupName = myGroup ? myGroup.name : '本組';
     const opName = isTeacherSimulating ? `老師（模擬 ${groupName} 組長 ${self.name}）` : `組長 ${self.name} (${self.id})`;

@@ -97,6 +97,9 @@ async function ensureGroupSchema(db) {
     await db.prepare('ALTER TABLE groups ADD COLUMN peer_eval_submitted INTEGER NOT NULL DEFAULT 0').run();
   } catch (_) {}
   try {
+    await db.prepare('ALTER TABLE groups ADD COLUMN peer_eval_submitted_at TEXT NOT NULL DEFAULT \'\'').run();
+  } catch (_) {}
+  try {
     await db.prepare('ALTER TABLE students ADD COLUMN peer_penalty INTEGER NOT NULL DEFAULT 0').run();
   } catch (_) {}
   try {
@@ -543,6 +546,7 @@ export async function loadState(db) {
       peerEvalOpen: !!g.peer_eval_open,
       peerEvalDeadline: g.peer_eval_deadline || '',
       peerEvalSubmitted: !!g.peer_eval_submitted,
+      peerEvalSubmittedAt: g.peer_eval_submitted_at || '',
     }));
     courseGroups.sort((a, b) => {
       const na = parseGroupNumber(a.name);
@@ -615,7 +619,7 @@ export const nextSeq = async (db, table, courseId) => {
 
 export async function saveSnapshot(db, courseId) {
   const [snapGroups, snapStudents] = await Promise.all([
-    db.prepare('SELECT id, course_id, name, seq, allow_edit, edit_deadline, peer_eval_open, peer_eval_deadline, peer_eval_submitted FROM groups WHERE course_id = ?').bind(courseId).all().catch(() => ({ results: [] })),
+    db.prepare('SELECT id, course_id, name, seq, allow_edit, edit_deadline, peer_eval_open, peer_eval_deadline, peer_eval_submitted, peer_eval_submitted_at FROM groups WHERE course_id = ?').bind(courseId).all().catch(() => ({ results: [] })),
     db.prepare('SELECT id, group_id, is_leader, is_vice, auto_assigned, peer_penalty, peer_comment FROM students WHERE course_id = ?').bind(courseId).all().catch(() => ({ results: [] })),
   ]);
   const payload = JSON.stringify({

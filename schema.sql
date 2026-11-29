@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS groups (
   peer_eval_open      INTEGER NOT NULL DEFAULT 0,
   peer_eval_deadline  TEXT NOT NULL DEFAULT '',
   peer_eval_submitted INTEGER NOT NULL DEFAULT 0,
+  peer_eval_submitted_at TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (course_id, id)
 );
 

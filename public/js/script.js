@@ -828,7 +828,7 @@ function teacherScreen() {
     return `<div class="layout">${courseTree()}<main>${teacherPasswordBlock()}</main></div>`;
   }
   if (teacherView === 'eval') {
-    return `<div class="layout">${courseTree()}<main>${teacherPeerEvalBlock(c)}</main></div>`;
+    return `<div class="layout">${courseTree()}<main>${courseTabBar(c)}${teacherPeerEvalBlock(c)}</main></div>`;
   }
   if (!c) {
     return `<div class="layout">${courseTree()}<main>${teacherNoCourse()}</main></div>`;
@@ -896,7 +896,13 @@ function teacherPeerEvalBlock(c) {
   <div class="teacher-section peer-eval-admin-box">
     <h2>⚖️ 學期成績加減分與組長評分控制 <small>${esc(courseLabel(c))}</small></h2>
     <p class="file-path">規則：開放評分後組長可依組員貢獻度給予加分(0~10分)；組長進行評分自身可獲得10分加分；超過分組截止時間由系統自動分組造成沒有組長的組別，每位成員期末考成績扣10分。</p>
-    
+
+    <div style="margin:0.75rem 0;">
+      <a class="btn btn-secondary" href="/api/export/peer-eval?courseId=${encodeURIComponent(c.id)}" style="padding:0.4rem 1rem;font-size:0.85rem;text-decoration:none;display:inline-block;">
+        ⬇️ 下載全班期末貢獻度評分 Excel（含無組長組別）
+      </a>
+    </div>
+
     <div class="peer-eval-global-bar">
       <form data-act="set-all-eval" style="display:flex;align-items:center;flex-wrap:wrap;gap:0.75rem;background:#f8fafc;padding:0.9rem 1.2rem;border:1px solid #e2e8f0;border-radius:8px;">
         <label style="font-weight:600;font-size:0.9rem;">全體組長評分截止時間：</label>

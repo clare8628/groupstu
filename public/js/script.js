@@ -1,6 +1,6 @@
 /* 學生分組程式 Student Grouping — 單頁前端，狀態存於 localStorage */
 const APP_NAME = '學生分組系統';
-const APP_VERSION = 'v2.7.0 (2026.10.05-1202)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
+const APP_VERSION = 'v2.7.0 (2026.11.30-1201)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
 
 const CURRENT_KEY = 'groupstu_current_course';   // 僅記住「目前檢視哪一門課」，其餘資料都在伺服器
 const PREVIEW_KEY = 'groupstu_teacher_preview_mode'; // 記住老師切換之視角模式，重新整理不遺失
@@ -18,7 +18,7 @@ let teacherPreviewMode = localStorage.getItem(PREVIEW_KEY) || 'admin';  // 老�
 let teacherSimulatedLeader = localStorage.getItem(SIMULATED_LEADER_KEY) || ''; // 挑選模擬之組別 ID 或組長 ID（預設為空，由邏輯預設第一組）
 let busy = false;
 let pendingScrollToLogin = false;  // 透過本科目專屬網址開啟時，渲染後自動捲動至學生登入表單
-let viaCourseLink = false;  // 前台方案 A：是否透過本科目專屬網址（#/c/<id>）進站，決定首頁是否精簡
+let viaCourseLink = false;  // 前台方案 A：是否透過本科目專屬網址（/?course=<id> 或舊版 #/c/<id>）進站，決定首頁是否精簡
 let pendingScrollToSection = null;  // 後台方案 C：點選工作區快捷列後，渲染後自動捲動至對應區塊 id（'ws-'+值）
 let lastSig = '';
 let courseLogsCache = {};   // 依課程快取異動日誌：{ [courseId]: logsArray }
@@ -1679,59 +1679,87 @@ function teacherPreviewBanner() {
 
 /* ===== Render ===== */
 /* ===== 網址路由 =====
-   老師後台：#/<view>[/<courseId>]，重新整理與上一頁皆可還原老師後台頁面
-   前台公用：#/c/<courseId>，可直接公布給特定班級，開啟即鎖定該學年度科目 */
+   老師後台：#/<view>[/<shortId>]，重新整理與上一頁皆可還原老師後台頁面
+   前台公用：/?course=<shortId>（與 peerreview 相同），同時相容舊版 #/c/<courseId> */
 const TEACHER_VIEWS = ['course', 'coursemgmt', 'logs', 'eval', 'settings'];
 const COURSE_VIEWS = ['course', 'coursemgmt', 'logs'];
 
+function courseUrlKey(courseId) {
+  const c = courseById(courseId);
+  return (c && c.shortId != null) ? String(c.shortId) : String(courseId || '');
+}
+
+const LEGACY_COURSE_ID_MAP = {
+  cmty8xiyj8mhr: '1',
+  cmty8zbq7g8q9: '2',
+};
+
+function findCourseByUrlKey(key) {
+  if (!key) return null;
+  const k = LEGACY_COURSE_ID_MAP[String(key)] || String(key);
+  return state.courses.find(c => c.id === k || (c.shortId != null && String(c.shortId) === k)) || null;
+}
+
 function courseLink(courseId) {
-  return location.origin + location.pathname + '#/c/' + encodeURIComponent(courseId);
+  return location.origin + '/?course=' + encodeURIComponent(courseUrlKey(courseId));
 }
 
 function hashFromState() {
   const withCourse = COURSE_VIEWS.includes(teacherView) && state.currentId;
-  return '#/' + teacherView + (withCourse ? '/' + encodeURIComponent(state.currentId) : '');
+  return '#/' + teacherView + (withCourse ? '/' + encodeURIComponent(courseUrlKey(state.currentId)) : '');
 }
 
 function applyHash() {
+  const queryCourse = new URLSearchParams(location.search).get('course');
   const [seg0, seg1] = location.hash.replace(/^#\/?/, '').split('/');
   const isTeacher = state.session && state.session.role === 'teacher';
-  if (seg0 === 'c') {
+  if (isTeacher && TEACHER_VIEWS.includes(seg0)) {
+    viaCourseLink = false;
+    teacherView = seg0;
+    const key = seg1 ? decodeURIComponent(seg1) : '';
+    const matched = findCourseByUrlKey(key);
+    if (matched) {
+      state.currentId = matched.id;
+      localStorage.setItem(CURRENT_KEY, matched.id);
+    }
+    if (teacherView === 'logs' && state.currentId) loadLogsForCourse(state.currentId);
+    return;
+  }
+  const rawKey = queryCourse || (seg0 === 'c' && seg1 ? decodeURIComponent(seg1) : '');
+  if (rawKey) {
     // 前台專屬科目網址：鎖定該科目並直接開啟學生登入表單，不影響老師後台的 view 狀態
-    const cid = seg1 ? decodeURIComponent(seg1) : '';
-    if (cid && state.courses.some(c => c.id === cid)) {
-      state.currentId = cid;
-      localStorage.setItem(CURRENT_KEY, cid);
+    const matched = findCourseByUrlKey(rawKey);
+    if (matched) {
+      state.currentId = matched.id;
+      localStorage.setItem(CURRENT_KEY, matched.id);
       viaCourseLink = true;
       if (!state.session) { loginMode = 'student'; pendingScrollToLogin = true; }
     }
     return;
   }
   viaCourseLink = false;
-  if (!isTeacher) return;
-  if (!TEACHER_VIEWS.includes(seg0)) return;
-  teacherView = seg0;
-  const cid = seg1 ? decodeURIComponent(seg1) : '';
-  if (cid && state.courses.some(c => c.id === cid)) {
-    state.currentId = cid;
-    localStorage.setItem(CURRENT_KEY, cid);
-  }
-  if (teacherView === 'logs' && state.currentId) loadLogsForCourse(state.currentId);
 }
 
 function syncHash() {
   if (state.session && state.session.role === 'teacher') {
     if (teacherPreviewMode !== 'admin') return;
-    const h = hashFromState();
-    if (location.hash !== h) history.pushState(null, '', h);
+    const target = location.pathname + hashFromState();
+    if (location.pathname + location.search + location.hash !== target) {
+      history.pushState(null, '', target);
+    }
     return;
   }
-  // 前台（未登入或學生）：網址即時反映目前選取的科目，方便複製分享給該班級
-  const h = state.currentId ? '#/c/' + encodeURIComponent(state.currentId) : '';
-  if (location.hash !== h) history.pushState(null, '', h || location.pathname + location.search);
+  // 前台（未登入或學生）：網址即時反映目前選取的科目（/?course=<id>），方便複製分享給該班級
+  const target = state.currentId
+    ? location.pathname + '?course=' + encodeURIComponent(courseUrlKey(state.currentId))
+    : location.pathname;
+  if (location.pathname + location.search + location.hash !== target) {
+    history.pushState(null, '', target);
+  }
 }
 
 window.addEventListener('hashchange', () => { applyHash(); render(); });
+window.addEventListener('popstate', () => { applyHash(); render(); });
 
 function render() {
   syncHash();

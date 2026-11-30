@@ -127,6 +127,21 @@ async function ensureGroupSchema(db) {
     await db.prepare('ALTER TABLE courses ADD COLUMN deadline_triggered INTEGER NOT NULL DEFAULT 0').run();
   } catch (_) {}
   try {
+    await db.prepare('ALTER TABLE courses ADD COLUMN short_id INTEGER').run();
+  } catch (_) {}
+  try {
+    const missing = await db.prepare('SELECT id FROM courses WHERE short_id IS NULL ORDER BY created_at ASC, id ASC').all();
+    const rows = (missing && missing.results) || [];
+    if (rows.length > 0) {
+      const maxRow = await db.prepare('SELECT COALESCE(MAX(short_id), 0) AS m FROM courses').first();
+      let nextShortId = Number((maxRow && maxRow.m) || 0);
+      for (const r of rows) {
+        nextShortId += 1;
+        await db.prepare('UPDATE courses SET short_id = ? WHERE id = ?').bind(nextShortId, r.id).run();
+      }
+    }
+  } catch (_) {}
+  try {
     await cleanupDuplicateAndEmptyGroups(db);
   } catch (_) {}
   _ensuredGroupSchema = true;
@@ -571,7 +586,7 @@ export async function loadState(db) {
 
     // 計算每位同學的調分結果
     const courseObj = {
-      id: c.id, year: c.year, subject: c.subject,
+      id: c.id, shortId: c.short_id ?? null, year: c.year, subject: c.subject,
       groupSize: c.group_size, tolerance: c.tolerance, deadline: c.deadline,
       deadlineTriggered: !!c.deadline_triggered,
       notices: courseNotices,

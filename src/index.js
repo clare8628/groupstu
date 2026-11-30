@@ -1,7 +1,7 @@
 /* 學生分組系統 — Worker 進入點
    /api/state、/api/action 走 D1；其餘交給靜態資源（public/）。 */
 import { bad } from './lib.js';
-import { handleState, handleAction, handlePeerEvalExport } from './api.js';
+import { handleState, handleAction, handlePeerEvalExport, handleInternalStudents } from './api.js';
 
 export default {
   async fetch(request, env) {
@@ -14,6 +14,7 @@ export default {
         if (url.pathname === '/api/state' && request.method === 'GET') return await handleState(request, env, db);
         if (url.pathname === '/api/action' && request.method === 'POST') return await handleAction(request, env, db, await request.json());
         if (url.pathname === '/api/export/peer-eval' && request.method === 'GET') return await handlePeerEvalExport(request, env, db, url);
+        if (url.pathname === '/api/internal/students' && request.method === 'GET') return await handleInternalStudents(request, env, db, url);
         return bad('Not found', 404);
       } catch (err) {
         console.error(err);

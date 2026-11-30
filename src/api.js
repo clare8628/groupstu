@@ -1,4 +1,4 @@
-export const API_VERSION = 'v2.7.0 (2026.10.05-1202)';
+export const API_VERSION = 'v2.7.0 (2026.11.30-1201)';
 import {
   json, bad, sha256, makeToken, readSession, sessionCookie, clearCookie,
   loadState, cap, minCap, membersOf, deadlinePassed, shuffle, teacherHash, nextSeq,
@@ -92,6 +92,37 @@ export async function handlePeerEvalExport(request, env, db, url) {
   });
 }
 
+/* GET /api/internal/students — 跨系統同步用（需 Bearer SYNC_SECRET），回傳未遮罩的課程與學生名單（不含密碼雜湊） */
+export async function handleInternalStudents(request, env, db, url) {
+  const expected = env && env.SYNC_SECRET;
+  if (!expected) return bad('SYNC_SECRET 未設定', 503);
+  const auth = request.headers.get('authorization') || '';
+  if (auth !== `Bearer ${expected}`) return bad('Unauthorized', 401);
+
+  const courseId = url.searchParams.get('courseId');
+  const courses = await loadState(db);
+  const filtered = courseId
+    ? courses.filter(c => c.id === courseId || (c.shortId != null && String(c.shortId) === courseId))
+    : courses;
+
+  return json({
+    ok: true,
+    courses: filtered.map(c => ({
+      id: c.id,
+      shortId: c.shortId ?? null,
+      year: c.year,
+      subject: c.subject,
+      students: (c.students || []).map(s => ({
+        id: s.id,
+        name: s.name,
+        groupId: s.groupId || null,
+        isLeader: !!s.isLeader,
+        isVice: !!s.isVice,
+      })),
+    })),
+  });
+}
+
 /* POST /api/action — 所有異動，依角色驗證 */
 export async function handleAction(request, env, db, body) {
   const action = body && body.action;
@@ -160,7 +191,6 @@ export async function handleAction(request, env, db, body) {
     }
     if (op === 'save-course') {
       const exists = course(body.id);
-      const id = exists ? body.id : ('c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
       const args = [
         body.year || '',
         body.subject || '',
@@ -168,11 +198,15 @@ export async function handleAction(request, env, db, body) {
         Number(body.tolerance) || 0,
         body.deadline || '',
       ];
+      let id = exists ? body.id : null;
       if (exists) {
         await db.prepare('UPDATE courses SET year=?, subject=?, group_size=?, tolerance=?, deadline=?, deadline_triggered=0 WHERE id=?').bind(...args, id).run();
       } else {
-        await db.prepare('INSERT INTO courses (id, year, subject, group_size, tolerance, deadline, deadline_triggered, created_at) VALUES (?,?,?,?,?,?,?,?)')
-          .bind(id, ...args, 0, Date.now()).run();
+        const maxRow = await db.prepare("SELECT MAX(COALESCE(short_id, CASE WHEN id GLOB '[0-9]*' THEN CAST(id AS INTEGER) ELSE 0 END)) AS m FROM courses").first();
+        const nextNum = Number((maxRow && maxRow.m) || 0) + 1;
+        id = String(nextNum);
+        await db.prepare('INSERT INTO courses (id, short_id, year, subject, group_size, tolerance, deadline, deadline_triggered, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+          .bind(id, nextNum, ...args, 0, Date.now()).run();
         // 新課程預先建立一則預設公告，說明評分規則
         const nowStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ');
         const noticeId = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

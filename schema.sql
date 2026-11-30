@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS settings (
 
 CREATE TABLE IF NOT EXISTS courses (
   id          TEXT PRIMARY KEY,
+  short_id    INTEGER,
   year        TEXT NOT NULL DEFAULT '',
   subject     TEXT NOT NULL DEFAULT '',
   group_size  INTEGER NOT NULL DEFAULT 4,

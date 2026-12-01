@@ -1,4 +1,4 @@
-export const API_VERSION = 'v2.7.0 (2026.11.30-1201)';
+export const API_VERSION = 'v2.7.0 (2026.12.01-1030)';
 import {
   json, bad, sha256, makeToken, readSession, sessionCookie, clearCookie,
   loadState, cap, minCap, membersOf, deadlinePassed, shuffle, teacherHash, nextSeq,
@@ -107,19 +107,25 @@ export async function handleInternalStudents(request, env, db, url) {
 
   return json({
     ok: true,
-    courses: filtered.map(c => ({
-      id: c.id,
-      shortId: c.shortId ?? null,
-      year: c.year,
-      subject: c.subject,
-      students: (c.students || []).map(s => ({
-        id: s.id,
-        name: s.name,
-        groupId: s.groupId || null,
-        isLeader: !!s.isLeader,
-        isVice: !!s.isVice,
-      })),
-    })),
+    courses: filtered.map(c => {
+      const groupNameById = new Map();
+      (c.groups || []).forEach(g => groupNameById.set(g.id, g.name || ''));
+      return {
+        id: c.id,
+        shortId: c.shortId ?? null,
+        year: c.year,
+        subject: c.subject,
+        groups: (c.groups || []).map(g => ({ id: g.id, name: g.name || '' })),
+        students: (c.students || []).map(s => ({
+          id: s.id,
+          name: s.name,
+          groupId: s.groupId || null,
+          groupName: s.groupId ? (groupNameById.get(s.groupId) || '') : '',
+          isLeader: !!s.isLeader,
+          isVice: !!s.isVice,
+        })),
+      };
+    }),
   });
 }
 

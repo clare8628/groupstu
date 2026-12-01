@@ -599,10 +599,10 @@ h3 small { font-size: .75rem; font-weight: normal; color: #888; }
   margin: 0;
 }
 
-/* 主畫面雙欄佈局：左側樹狀清單 + 右側主要內容 */
+/* 主畫面單欄佈局 */
 .home-main-layout {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: 1fr;
   gap: 1.25rem;
   align-items: start;
   position: relative;

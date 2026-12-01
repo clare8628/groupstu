@@ -1,6 +1,6 @@
 /* 學生分組程式 Student Grouping — 單頁前端，狀態存於 localStorage */
 const APP_NAME = '學生分組系統';
-const APP_VERSION = 'v2.7.0 (2026.12.01-1030)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
+const APP_VERSION = 'v2.7.0 (2026.12.01-1713)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
 
 const CURRENT_KEY = 'groupstu_current_course';   // 僅記住「目前檢視哪一門課」，其餘資料都在伺服器
 const PREVIEW_KEY = 'groupstu_teacher_preview_mode'; // 記住老師切換之視角模式，重新整理不遺失
@@ -17,8 +17,7 @@ let teacherView = 'course';   // 後台主區：'course' | 'coursemgmt' | 'setti
 let teacherPreviewMode = localStorage.getItem(PREVIEW_KEY) || 'admin';  // 老師預覽模式：'admin' | 'public' | 'leader'
 let teacherSimulatedLeader = localStorage.getItem(SIMULATED_LEADER_KEY) || ''; // 挑選模擬之組別 ID 或組長 ID（預設為空，由邏輯預設第一組）
 let busy = false;
-let pendingScrollToLogin = false;  // 透過本科目專屬網址開啟時，渲染後自動捲動至學生登入表單
-let viaCourseLink = false;  // 前台方案 A：是否透過本科目專屬網址（/?course=<id> 或舊版 #/c/<id>）進站，決定首頁是否精簡
+let pendingScrollToLogin = false;  // 點選學生登入按鈕時，渲染後自動捲動至學生登入表單
 let pendingScrollToSection = null;  // 後台方案 C：點選工作區快捷列後，渲染後自動捲動至對應區塊 id（'ws-'+值）
 let lastSig = '';
 let courseLogsCache = {};   // 依課程快取異動日誌：{ [courseId]: logsArray }
@@ -342,14 +341,10 @@ function publicBoard({ withUnassigned = true, showCourseBanner = true } = {}) {
   const isLeader = self && self.isLeader;
   const hideUnassignedForLeader = isLeader && closed && !canEdit;
 
-  // 若為組長登入狀態（或老師切換至組長預覽模式），因為組長已登入挑選，故移除「Step 2」步驟標籤
-  const isLeaderView = isLeader || (state.session && state.session.role === 'teacher' && teacherPreviewMode === 'leader');
-
   return `
   <section class="block-section group-status-section" id="group-status-block">
     <div class="block-header">
       <div class="block-title-wrap">
-        ${!isLeaderView ? '<span class="step-badge">Step 2</span>' : ''}
         <h2>分組現況 Group status</h2>
       </div>
       ${!state.session ? `
@@ -367,7 +362,7 @@ function publicBoard({ withUnassigned = true, showCourseBanner = true } = {}) {
       <div class="banner-content">
         <div class="banner-main">
           <div class="course-year-tag">${esc(c ? (c.year || '未設學年度') : '尚未選擇學年度')}</div>
-          <div class="course-subject-title">${esc(c ? (c.subject || '（未命名科目）') : '請先於左側課程列表選擇課程')}</div>
+          <div class="course-subject-title">${esc(c ? (c.subject || '（未命名科目）') : '尚未指定課程')}</div>
         </div>
         ${c ? `
           <div class="course-meta-tags">
@@ -382,7 +377,7 @@ function publicBoard({ withUnassigned = true, showCourseBanner = true } = {}) {
     <!-- 學生登入區塊嵌入於此 -->
     ${loginMode === 'student' ? loginCard() : ''}
 
-    ${!c ? `<p class="file-path empty-notice">請先於左側「課程選擇」樹狀清單中點選欲查看分組的學年度與科目。</p>` : ''}
+    ${!c ? `<p class="file-path empty-notice">尚未指定課程，請透過老師提供的課程專屬網址進入查看。</p>` : ''}
 
     ${c ? (c.groups.length ? `<div class="group-grid">${c.groups.map(g => {
       const list = members(c, g.id);
@@ -523,7 +518,7 @@ function loginCard() {
         <div class="form-group"><label>學號 Student ID（密碼）</label><input type="password" name="sid" placeholder="410001" required autocomplete="off"></div>
         <button class="btn btn-primary" type="submit">登入 Sign in</button>
       </form>
-      <p class="file-path">目前登入課程：<b>${esc(c ? courseLabel(c) : '請先於左側選擇課程')}</b>。登入後可擔任組長並挑選組員。</p>
+      <p class="file-path">目前登入課程：<b>${esc(c ? courseLabel(c) : '尚未指定課程')}</b>。登入後可擔任組長並挑選組員。</p>
     </div>`;
   }
   if (loginMode === 'teacher') {
@@ -541,27 +536,21 @@ function loginCard() {
   return '';
 }
 
-/* ---- 目前選取的課程展示區塊（與左側 Step 1 樹狀區塊產生連動感） ---- */
+/* ---- 目前課程資訊展示區塊 ---- */
 function courseSelectionBlock() {
   const c = cur();
   return `<section class="block-section courses-overview-section" id="courses-block">
     <div class="block-header">
       <div class="block-title-wrap">
-        <span class="step-badge">Step 1 選擇結果</span>
-        <h2>課程選擇 Courses</h2>
-      </div>
-      <div class="courses-link-indicator">
-        <span class="link-pulse-dot"></span>
-        <span class="link-label">連動自左側課程樹</span>
+        <h2>課程資訊 Course</h2>
       </div>
     </div>
     <div class="course-selection-card">
-      <div class="selection-accent-connector"></div>
       ${c ? `
         <div class="selected-course-details">
           <div class="selected-meta">
             <span class="selected-year-badge">${esc(c.year || '未分類')} 學年度</span>
-            <span class="selected-status-tag">目前已選中 Selected</span>
+            <span class="selected-status-tag">目前課程 Current</span>
           </div>
           <h3 class="selected-subject-name">${esc(c.subject || '（未命名科目）')}</h3>
           <div class="selected-specs">
@@ -572,10 +561,9 @@ function courseSelectionBlock() {
         </div>
       ` : `
         <div class="empty-selection-guide">
-          <div class="guide-arrow">👈</div>
           <div class="guide-text">
-            <strong>請點選左側樹狀列表選擇課程</strong>
-            <p>點選任一學年度下的科目，即可在此立即載入該科目的分組設定與現況。</p>
+            <strong>尚未指定課程</strong>
+            <p>請透過老師提供的本科目專屬網址進入，即可載入該科目的分組設定與現況。</p>
           </div>
         </div>
       `}
@@ -605,30 +593,7 @@ function bulletinBlock(c) {
   </section>`;
 }
 
-/* ---- 前台方案 A：透過本科目專屬網址進站時的精簡首頁 ---- */
-function simplifiedCourseLanding(c) {
-  return `
-  <div class="home-flow simplified-course-landing">
-    <div class="current-course-banner">
-      <div class="banner-badge">本科目專屬入口 Dedicated course entry</div>
-      <div class="banner-content">
-        <div class="banner-main">
-          <div class="course-year-tag">${esc(c.year || '未設學年度')}</div>
-          <div class="course-subject-title">${esc(c.subject || '（未命名科目）')}</div>
-        </div>
-        <div class="course-meta-tags">
-          <span class="meta-pill">👥 每組 ${c.groupSize || 4} ± ${c.tolerance || 0} 人（門檻 ${minCap(c)} 人，上限 ${cap(c)} 人）</span>
-          <span class="meta-pill">📊 總學生數 ${c.students.length} 人 · ${c.groups.length} 組</span>
-          ${c.deadline ? `<span class="meta-pill ${deadlinePassed(c) ? 'expired' : 'active'}">⏳ 全體分組截止時間: ${esc(c.deadline.replace('T', ' '))} ${deadlinePassed(c) ? '(已截止)' : ''}</span>` : ''}
-        </div>
-      </div>
-    </div>
-    ${loginCard()}
-    <p class="file-path"><button type="button" class="link-like" data-act="show-full-home">查看完整首頁（公告、使用說明與其他課程）</button></p>
-  </div>`;
-}
-
-/* ---- 前台方案 C：單頁手風琴——公告／使用說明預設收合只顯示摘要，「選課並登入」預設展開 ---- */
+/* ---- 前台方案 C：單頁手風琴——公告／使用說明預設收合只顯示摘要，「課程與分組現況」預設展開 ---- */
 function homeAccordionSection({ id, icon, title, peek, open, bodyHtml }) {
   return `<details class="accordion-section" id="${id}" ${open ? 'open' : ''}>
     <summary class="accordion-summary">
@@ -643,15 +608,12 @@ function homeAccordionSection({ id, icon, title, peek, open, bodyHtml }) {
 
 function authScreen() {
   const c = cur();
-  if (viaCourseLink && c) {
-    return simplifiedCourseLanding(c);
-  }
   const notices = (c && Array.isArray(c.notices)) ? c.notices : [];
   const latestNotice = notices.length ? notices[notices.length - 1] : null;
   const bulletinPeek = latestNotice
     ? `最新：${latestNotice.content.slice(0, 20)}${latestNotice.content.length > 20 ? '…' : ''}`
     : '目前尚無公告';
-  const selectPeek = c ? courseLabel(c) : '尚未選擇科目';
+  const selectPeek = c ? courseLabel(c) : '尚未指定課程';
   return `
   ${loginMode === 'teacher' ? loginCard() : ''}
   <div class="home-flow home-accordion">
@@ -660,14 +622,11 @@ function authScreen() {
       bodyHtml: `${bulletinBlock(c)}${howto()}`
     })}
     ${homeAccordionSection({
-      id: 'acc-select-login', icon: '🎓', title: '選課並登入', peek: selectPeek, open: true,
+      id: 'acc-select-login', icon: '🎓', title: '課程與分組現況', peek: selectPeek, open: true,
       bodyHtml: `
-        <div class="home-main-layout">
-          ${courseTreePublic()}
-          <div class="flow-main">
-            ${courseSelectionBlock()}
-            ${publicBoard({ showCourseBanner: false })}
-          </div>
+        <div class="flow-main">
+          ${courseSelectionBlock()}
+          ${publicBoard({ showCourseBanner: false })}
         </div>
       `
     })}
@@ -690,8 +649,8 @@ function howto() {
       <div class="howto-step-card">
         <div class="step-num">1</div>
         <div class="step-info">
-          <strong>選擇學年度與科目</strong>
-          <p>在左側樹狀區塊中點選欲分組的<b>學年度 → 科目</b>，右側將即時載入該科目資料。</p>
+          <strong>開啟課程專屬網址</strong>
+          <p>透過老師提供的<b>本科目專屬網址</b>進入，畫面將直接顯示該科目的課程資訊與分組現況。</p>
         </div>
       </div>
       <div class="howto-step-card">
@@ -717,45 +676,6 @@ function howto() {
       </div>
     </div>
   </section>`;
-}
-
-/* ---- 前台：左側課程樹狀結構區塊（學年度 → 科目） ---- */
-function courseTreePublic() {
-  const byYear = {};
-  state.courses.forEach(c => {
-    const y = c.year || '未分類 Unfiled';
-    (byYear[y] = byYear[y] || []).push(c);
-  });
-  const years = Object.keys(byYear).sort().reverse();
-  return `<aside class="block-section tree-section" id="courses-tree-block">
-    <div class="block-header tree-header">
-      <div class="block-title-wrap">
-        <span class="step-badge">Step 1</span>
-        <h2>課程清單</h2>
-      </div>
-      <p class="block-desc">選擇學年度與科目</p>
-    </div>
-    <div class="tree-content">
-      ${years.length ? years.map(y => `
-        <div class="tree-year">
-          <div class="tree-year-label">${esc(y)} 學年度</div>
-          <ul class="tree-list">${byYear[y].map(c => {
-            const active = state.currentId === c.id;
-            return `
-            <li class="${active ? 'active' : ''}">
-              <button class="tree-node-btn" data-act="pick-course-node" data-id="${c.id}">
-                <div class="node-main">
-                  <span class="node-icon">${active ? '👉' : '📘'}</span>
-                  <span class="node-name">${esc(c.subject || '（未命名科目）')}</span>
-                </div>
-                <span class="node-badge">${c.students.length}人·${c.groups.length}組</span>
-              </button>
-              ${active ? `<div class="tree-active-pointer" title="連接至右方課程選擇區塊"></div>` : ''}
-            </li>`;
-          }).join('')}</ul>
-        </div>`).join('') : '<p class="file-path empty-notice">老師尚未建立任何課程。No courses yet.</p>'}
-    </div>
-  </aside>`;
 }
 
 /* ---- 後台方案 B：左側課程樹只負責「選科目」，不再放課程子功能連結，避免切換科目時版面跳動 ---- */
@@ -1714,7 +1634,6 @@ function applyHash() {
   const [seg0, seg1] = location.hash.replace(/^#\/?/, '').split('/');
   const isTeacher = state.session && state.session.role === 'teacher';
   if (isTeacher && TEACHER_VIEWS.includes(seg0)) {
-    viaCourseLink = false;
     teacherView = seg0;
     const key = seg1 ? decodeURIComponent(seg1) : '';
     const matched = findCourseByUrlKey(key);
@@ -1727,17 +1646,14 @@ function applyHash() {
   }
   const rawKey = queryCourse || (seg0 === 'c' && seg1 ? decodeURIComponent(seg1) : '');
   if (rawKey) {
-    // 前台專屬科目網址：鎖定該科目並直接開啟學生登入表單，不影響老師後台的 view 狀態
+    // 前台專屬科目網址：鎖定該科目並直接顯示課程完整首頁（不自動開啟學生登入表單）
     const matched = findCourseByUrlKey(rawKey);
     if (matched) {
       state.currentId = matched.id;
       localStorage.setItem(CURRENT_KEY, matched.id);
-      viaCourseLink = true;
-      if (!state.session) { loginMode = 'student'; pendingScrollToLogin = true; }
     }
     return;
   }
-  viaCourseLink = false;
 }
 
 function syncHash() {
@@ -2012,7 +1928,6 @@ app.addEventListener('click', e => {
     return render();
   }
   if (a === 'close-login') { loginMode = null; return render(); }
-  if (a === 'show-full-home') { viaCourseLink = false; return render(); }
   if (a === 'sys-password') { teacherView = 'settings'; return render(); }
   if (a === 'sys-peer-eval') { teacherView = 'eval'; return render(); }
   if (a === 'goto-course-setup') {

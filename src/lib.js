@@ -506,6 +506,44 @@ export async function loadState(db) {
     db.prepare('SELECT * FROM notices ORDER BY created_at DESC').all().catch(() => ({ results: [] })),
   ]);
 
+  // 自動檢測並解散「沒有組長的組別」（含只有副組長的組別）：將組內成員全數釋出回未分組名單並刪除該組
+  const allGroupRows = (groups && groups.results) || [];
+  const allStudentRows = (students && students.results) || [];
+  const leaderlessGroups = [];
+  for (const g of allGroupRows) {
+    const gMembers = allStudentRows.filter(s => s.course_id === g.course_id && s.group_id === g.id);
+    if (gMembers.length > 0 && !gMembers.some(s => s.is_leader)) {
+      leaderlessGroups.push({ group: g, members: gMembers });
+    }
+  }
+  if (leaderlessGroups.length > 0) {
+    const disbandStmts = [];
+    for (const { group: g } of leaderlessGroups) {
+      disbandStmts.push(
+        db.prepare('UPDATE students SET group_id=NULL, is_leader=0, is_vice=0, auto_assigned=0 WHERE course_id=? AND group_id=?')
+          .bind(g.course_id, g.id),
+        db.prepare('DELETE FROM groups WHERE course_id=? AND id=?')
+          .bind(g.course_id, g.id)
+      );
+    }
+    for (let i = 0; i < disbandStmts.length; i += 50) {
+      await db.batch(disbandStmts.slice(i, i + 50));
+    }
+    for (const { group: g, members: gMembers } of leaderlessGroups) {
+      const vice = gMembers.find(m => m.is_vice);
+      await addLog(
+        db, g.course_id, '系統', 'auto-disband-leaderless',
+        `自動解散無組長組別 ${g.name}（釋出 ${gMembers.length} 位成員回未分組名單${vice ? `，並自動取消副組長 ${vice.name}` : ''}）`
+      );
+    }
+    const [refreshedGroups, refreshedStudents] = await Promise.all([
+      db.prepare('SELECT * FROM groups ORDER BY seq ASC').all().catch(() => ({ results: [] })),
+      db.prepare('SELECT * FROM students ORDER BY seq ASC').all().catch(() => ({ results: [] })),
+    ]);
+    groups.results = (refreshedGroups && refreshedGroups.results) || [];
+    students.results = (refreshedStudents && refreshedStudents.results) || [];
+  }
+
   // 自動檢測組別編號異常：同名重複、空組或序號缺號中斷，即時自動自癒修復
   let needsHealing = false;
   const courseGroupMap = new Map();

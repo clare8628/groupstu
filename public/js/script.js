@@ -1,6 +1,6 @@
 /* 學生分組程式 Student Grouping — 單頁前端，狀態存於 localStorage */
 const APP_NAME = '學生分組系統';
-const APP_VERSION = 'v2.7.0 (2026.12.02-1025)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
+const APP_VERSION = 'v2.7.0 (2026.12.02-1050)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
 
 const CURRENT_KEY = 'groupstu_current_course';   // 僅記住「目前檢視哪一門課」，其餘資料都在伺服器
 const PREVIEW_KEY = 'groupstu_teacher_preview_mode'; // 記住老師切換之視角模式，重新整理不遺失
@@ -581,6 +581,13 @@ function courseSelectionBlock() {
 
 function bulletinBlock(c) {
   const notices = (c && Array.isArray(c.notices)) ? c.notices : [];
+  const hasOpenDeadline = !!(c && c.deadline && !deadlinePassed(c));
+  const deadlineText = hasOpenDeadline ? c.deadline.replace('T', ' ') : '';
+  const deadlineHtml = hasOpenDeadline ? `
+        <div class="bulletin-item bulletin-deadline-item">
+          <div class="bulletin-item-content">⏳ <strong>本科目分組開放中</strong>：分組截止時間為 <b>${esc(deadlineText)}</b>。請有意擔任組長之同學於截止前點選頁面上方「申請當組長（學生登入）」開組並挑選組員；逾時未分組者將由系統隨機分配。</div>
+          <div class="bulletin-item-time">📌 系統自動帶入</div>
+        </div>` : '';
 
   return `
   <section class="block-section bulletin-section" id="bulletin-block">
@@ -592,11 +599,12 @@ function bulletinBlock(c) {
       </div>
     </div>
     <div class="bulletin-list">
+      ${deadlineHtml}
       ${notices.length ? notices.map(n => `
         <div class="bulletin-item">
           <div class="bulletin-item-content">${esc(n.content).replace(/\n/g, '<br>')}</div>
           ${n.time ? `<div class="bulletin-item-time">🕒 ${esc(n.time)}</div>` : ''}
-        </div>`).join('') : '<p class="file-path">目前尚無公告。No announcements yet.</p>'}
+        </div>`).join('') : (!hasOpenDeadline ? '<p class="file-path">目前尚無公告。No announcements yet.</p>' : '')}
     </div>
   </section>`;
 }
@@ -618,9 +626,13 @@ function authScreen() {
   const c = cur();
   const notices = (c && Array.isArray(c.notices)) ? c.notices : [];
   const latestNotice = notices.length ? notices[notices.length - 1] : null;
-  const bulletinPeek = latestNotice
+  const openDeadlineText = (c && c.deadline && !deadlinePassed(c)) ? c.deadline.replace('T', ' ') : '';
+  const noticePeek = latestNotice
     ? `最新：${latestNotice.content.slice(0, 20)}${latestNotice.content.length > 20 ? '…' : ''}`
-    : '目前尚無公告';
+    : '';
+  const bulletinPeek = openDeadlineText
+    ? `⏳ 分組截止：${openDeadlineText}${noticePeek ? ` ｜ ${noticePeek}` : ''}`
+    : (noticePeek || '目前尚無公告');
   const selectPeek = c ? courseLabel(c) : '尚未指定課程';
   return `
   ${loginMode ? loginCard() : ''}

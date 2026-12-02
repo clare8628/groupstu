@@ -1361,6 +1361,13 @@ h3 small { font-size: .75rem; font-weight: normal; color: #888; }
   border: 1px dashed #fdba74;
 }
 
+.bulletin-deadline-item {
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  border-left: 4px solid #d97706;
+  color: #78350f;
+}
+
 .bulletin-item-content {
   flex: 1 1 260px;
   min-width: 0;

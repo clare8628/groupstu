@@ -1,6 +1,6 @@
 /* 學生分組程式 Student Grouping — 單頁前端，狀態存於 localStorage */
 const APP_NAME = '學生分組系統';
-const APP_VERSION = 'v2.7.0 (2026.12.01-1713)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
+const APP_VERSION = 'v2.7.0 (2026.12.02-1025)';   // 顯示於前台標題列（v2 = Cloudflare D1 共用資料）
 
 const CURRENT_KEY = 'groupstu_current_course';   // 僅記住「目前檢視哪一門課」，其餘資料都在伺服器
 const PREVIEW_KEY = 'groupstu_teacher_preview_mode'; // 記住老師切換之視角模式，重新整理不遺失
@@ -12,7 +12,7 @@ let state = {
   session: null,
   currentId: localStorage.getItem(CURRENT_KEY) || null,
 };
-let loginMode = null;   // 前台登入區：null | 'student' | 'teacher'
+let loginMode = null;   // 前台登入區：null | 'student' | 'leader' | 'teacher'
 let teacherView = 'course';   // 後台主區：'course' | 'coursemgmt' | 'settings' | 'eval' | 'logs'
 let teacherPreviewMode = localStorage.getItem(PREVIEW_KEY) || 'admin';  // 老師預覽模式：'admin' | 'public' | 'leader'
 let teacherSimulatedLeader = localStorage.getItem(SIMULATED_LEADER_KEY) || ''; // 挑選模擬之組別 ID 或組長 ID（預設為空，由邏輯預設第一組）
@@ -347,12 +347,6 @@ function publicBoard({ withUnassigned = true, showCourseBanner = true } = {}) {
       <div class="block-title-wrap">
         <h2>分組現況 Group status</h2>
       </div>
-      ${!state.session ? `
-        <div class="board-actions">
-          <button class="btn btn-primary student-login-btn ${loginMode === 'student' ? 'active' : ''}" data-act="show-student-login">
-            <span class="btn-icon">🎓</span> 擔任組長之學生登入 Student login
-          </button>
-        </div>` : ''}
     </div>
 
     ${showCourseBanner ? `
@@ -373,9 +367,6 @@ function publicBoard({ withUnassigned = true, showCourseBanner = true } = {}) {
       </div>
     </div>
     ` : ''}
-
-    <!-- 學生登入區塊嵌入於此 -->
-    ${loginMode === 'student' ? loginCard() : ''}
 
     ${!c ? `<p class="file-path empty-notice">尚未指定課程，請透過老師提供的課程專屬網址進入查看。</p>` : ''}
 
@@ -490,8 +481,10 @@ function nav() {
       right = `<span class="who">${who}</span><button class="tab-btn" data-act="logout">登出 Logout</button>`;
     }
   } else {
+    const closed = c ? deadlinePassed(c) : false;
     right = `
-      <button type="button" class="student-link ${loginMode === 'student' ? 'on' : ''}" data-act="show-student-login">學生登入 Student login</button>
+      ${!closed ? `<button type="button" class="student-link ${loginMode === 'student' ? 'on' : ''}" data-act="show-student-login">申請當組長（學生登入）</button>` : ''}
+      <button type="button" class="leader-link ${loginMode === 'leader' ? 'on' : ''}" data-act="show-leader-login">組長登入</button>
       <a href="#login" class="teacher-link ${loginMode === 'teacher' ? 'on' : ''}" data-act="show-teacher-login">老師登入 Teacher login</a>
     `;
   }
@@ -508,17 +501,32 @@ function nav() {
 function loginCard() {
   if (loginMode === 'student') {
     const c = cur();
-    return `<div class="login-bar embedded" id="login">
+    return `<div class="login-bar" id="login">
       <div class="login-header">
-        <strong>擔任組長之學生登入 Student login</strong>
+        <strong>申請當組長（學生登入） Apply as leader</strong>
         <button class="tab-btn close" type="button" data-act="close-login" title="關閉 Close">✕</button>
       </div>
-      <form data-act="login-student" class="inline-form">
+      <form data-act="login-student" data-mode="apply" class="inline-form">
         <div class="form-group"><label>姓名 Name（帳號）</label><input name="name" placeholder="王小明" required autocomplete="off"></div>
         <div class="form-group"><label>學號 Student ID（密碼）</label><input type="password" name="sid" placeholder="410001" required autocomplete="off"></div>
-        <button class="btn btn-primary" type="submit">登入 Sign in</button>
+        <button class="btn btn-primary" type="submit">登入申請當組長 Sign in</button>
       </form>
-      <p class="file-path">目前登入課程：<b>${esc(c ? courseLabel(c) : '尚未指定課程')}</b>。登入後可擔任組長並挑選組員。</p>
+      <p class="file-path">目前登入課程：<b>${esc(c ? courseLabel(c) : '尚未指定課程')}</b>。僅供尚未擔任組長之學生登入並開組；已擔任組長者請改點上方「組長登入」。</p>
+    </div>`;
+  }
+  if (loginMode === 'leader') {
+    const c = cur();
+    return `<div class="login-bar leader" id="login">
+      <div class="login-header">
+        <strong>組長登入 Leader login</strong>
+        <button class="tab-btn close" type="button" data-act="close-login" title="關閉 Close">✕</button>
+      </div>
+      <form data-act="login-student" data-mode="leader" class="inline-form">
+        <div class="form-group"><label>姓名 Name（帳號）</label><input name="name" placeholder="王小明" required autocomplete="off"></div>
+        <div class="form-group"><label>學號 Student ID（密碼）</label><input type="password" name="sid" placeholder="410001" required autocomplete="off"></div>
+        <button class="btn btn-primary" type="submit">組長登入 Sign in</button>
+      </form>
+      <p class="file-path">目前登入課程：<b>${esc(c ? courseLabel(c) : '尚未指定課程')}</b>。僅限目前已擔任組長之學生登入管理組員與期末互評。</p>
     </div>`;
   }
   if (loginMode === 'teacher') {
@@ -615,7 +623,7 @@ function authScreen() {
     : '目前尚無公告';
   const selectPeek = c ? courseLabel(c) : '尚未指定課程';
   return `
-  ${loginMode === 'teacher' ? loginCard() : ''}
+  ${loginMode ? loginCard() : ''}
   <div class="home-flow home-accordion">
     ${homeAccordionSection({
       id: 'acc-bulletin', icon: '📢', title: '公告與使用說明', peek: bulletinPeek, open: false,
@@ -656,8 +664,8 @@ function howto() {
       <div class="howto-step-card">
         <div class="step-num">2</div>
         <div class="step-info">
-          <strong>學生登入開組</strong>
-          <p>想當<b>組長</b>請至「分組現況」點選<b>擔任組長之學生登入</b>（姓名+學號），並按下「我要當組長」。</p>
+          <strong>學生登入開組／組長登入管理</strong>
+          <p>想當<b>組長</b>請點選頁面上方<b>「申請當組長（學生登入）」</b>（姓名+學號），並按下「我要當組長」開組；已擔任組長者請點選<b>「組長登入」</b>進入管理。</p>
         </div>
       </div>
       <div class="howto-step-card">
@@ -1400,9 +1408,9 @@ function studentScreen() {
             <p>授課老師已特別為本組開放重新挑選權限，您現在可以更換組員或調整副組長。${(g && g.editDeadline) ? `<br><b style="color:#92400e;">⏳ 本組專屬截止時間為：${esc(g.editDeadline.replace('T', ' '))}，逾時將自動鎖定。</b>` : ''}</p>
           </div>
         </div>
-        ${!isPreview ? `<button class="btn btn-secondary" data-act="unclaim-leader">取消組長身分 Step down</button>` : ''}`;
+        ${!isPreview ? `<button class="btn btn-danger" data-act="unclaim-leader">退出並解散本組 Leave &amp; disband group</button>` : ''}`;
     } else {
-      html += !isPreview ? `<button class="btn btn-secondary" data-act="unclaim-leader">取消組長身分 Step down</button>` : '';
+      html += !isPreview ? `<button class="btn btn-danger" data-act="unclaim-leader">退出並解散本組 Leave &amp; disband group</button>` : '';
     }
   } else if (closed) {
     html += '<p class="file-path">已超過分組截止時間，無法再變更。Deadline passed.</p>';
@@ -1793,7 +1801,7 @@ app.addEventListener('submit', e => {
   if (a === 'login-student') {
     const c = cur();
     if (!c) return alert('請先選擇課程 Select a course');
-    return act('login-student', { courseId: c.id, name: f.name.value.trim(), sid: f.sid.value.trim() },
+    return act('login-student', { courseId: c.id, name: f.name.value.trim(), sid: f.sid.value.trim(), mode: f.dataset.mode || '' },
       { after: () => { loginMode = null; } });
   }
   if (a === 'change-password') {
@@ -1924,7 +1932,11 @@ app.addEventListener('click', e => {
   if (a === 'show-student-login') {
     e.preventDefault();
     loginMode = loginMode === 'student' ? null : 'student';
-    if (loginMode === 'student') pendingScrollToLogin = true;
+    return render();
+  }
+  if (a === 'show-leader-login') {
+    e.preventDefault();
+    loginMode = loginMode === 'leader' ? null : 'leader';
     return render();
   }
   if (a === 'close-login') { loginMode = null; return render(); }
@@ -2126,7 +2138,13 @@ app.addEventListener('click', e => {
   }
 
   if (a === 'claim-leader') return act('claim-leader');
-  if (a === 'unclaim-leader') return act('unclaim-leader');
+  if (a === 'unclaim-leader') {
+    const c = cur(), s = me();
+    const g = (c && s && s.groupId) ? c.groups.find(x => x.id === s.groupId) : null;
+    const gName = g ? g.name : '本組';
+    if (!confirm(`確定要退出並解散「${gName}」嗎？\n\n退出後：\n• 您將卸任組長並回到未分組名單\n• 原先任命的副組長將自動取消\n• 本組所有組員將一併釋出回未分組名單並移除此組別`)) return;
+    return act('unclaim-leader');
+  }
   if (a === 'toggle-vice') return act('toggle-vice', { studentId: id });
   if (a === 'drop') return act('drop', { studentId: id });
 

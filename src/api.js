@@ -1,4 +1,4 @@
-export const API_VERSION = 'v2.7.0 (2026.12.01-1713)';
+export const API_VERSION = 'v2.7.0 (2026.12.02-1025)';
 import {
   json, bad, sha256, makeToken, readSession, sessionCookie, clearCookie,
   loadState, cap, minCap, membersOf, deadlinePassed, shuffle, teacherHash, nextSeq,
@@ -175,6 +175,27 @@ export async function handleAction(request, env, db, body) {
       if (hashed !== s.passwordHash) return bad('密碼錯誤 Wrong password', 401);
     } else {
       if (password !== s.id) return bad('密碼錯誤（預設為學號）Wrong password', 401);
+    }
+
+    const mode = String(body.mode || '').trim();
+    if (mode === 'leader') {
+      if (!s.isLeader) {
+        return bad('您目前尚未擔任組長；若要開組擔任組長，請改點「申請當組長（學生登入）」', 403);
+      }
+    } else if (mode === 'apply') {
+      if (deadlinePassed(c)) {
+        return bad('已超過分組截止時間，無法再申請擔任組長 Deadline passed', 403);
+      }
+      if (s.isLeader) {
+        return bad('您目前已是組長，請改點「組長登入」進入管理畫面', 403);
+      }
+      if (s.groupId) {
+        const g = c.groups.find(x => x.id === s.groupId);
+        const otherLeader = membersOf(c, s.groupId).find(m => m.isLeader && m.id !== s.id);
+        if (otherLeader) {
+          return bad(`您目前已加入「${g ? g.name : '該組'}」（組長：${otherLeader.name}），無法重複申請當組長`, 403);
+        }
+      }
     }
 
     const token = await makeToken(db, env, { role: 'student', id: s.id, courseId: c.id });
@@ -579,26 +600,25 @@ export async function handleAction(request, env, db, body) {
     return ok();
   }
   if (action === 'unclaim-leader') {
-    if (!canEdit) return bad('已超過分組截止時間，無法取消組長身分 Deadline passed', 403);
-    const vice = membersOf(c, self.groupId).find(m => m.isVice && m.id !== self.id);
+    if (!canEdit) return bad('已超過分組截止時間，無法退出並解散本組 Deadline passed', 403);
+    if (!self.isLeader || !self.groupId) return bad('您目前非組長，無法執行此操作', 400);
+    if (self.isSimulated) return bad('模擬組長模式無法執行解散組別操作', 400);
+    const gid = self.groupId;
+    const groupMembers = membersOf(c, gid);
+    const vice = groupMembers.find(m => m.isVice);
+    const others = groupMembers.filter(m => m.id !== self.id);
     const groupName = myGroup ? myGroup.name : '該組';
     const opName = isTeacherSimulating ? `老師（模擬組長 ${self.name}）` : `組長 ${self.name} (${self.id})`;
-    if (vice) {
-      // 副組長自動晉級組長，原組長退為一般組員
-      const stmts = [
-        db.prepare('UPDATE students SET is_leader=1, is_vice=0 WHERE course_id=? AND id=?').bind(c.id, vice.id)
-      ];
-      if (!self.isSimulated) {
-        stmts.unshift(db.prepare('UPDATE students SET is_leader=0 WHERE course_id=? AND id=?').bind(c.id, self.id));
-      }
-      await db.batch(stmts);
-      await addLog(db, c.id, opName, 'unclaim-leader', `取消 ${groupName} 組長身分，由副組長 ${vice.name} (${vice.id}) 晉任為組長`);
-    } else {
-      if (!self.isSimulated) {
-        await db.prepare('UPDATE students SET is_leader=0 WHERE course_id=? AND id=?').bind(c.id, self.id).run();
-      }
-      await addLog(db, c.id, opName, 'unclaim-leader', `取消 ${groupName} 組長身分，退回為一般組員`);
-    }
+    await db.batch([
+      db.prepare('UPDATE students SET group_id=NULL, is_leader=0, is_vice=0, auto_assigned=0 WHERE course_id=? AND group_id=?')
+        .bind(c.id, gid),
+      db.prepare('DELETE FROM groups WHERE course_id=? AND id=?')
+        .bind(c.id, gid),
+    ]);
+    const detailParts = [`退出並解散 ${groupName}`];
+    if (vice) detailParts.push(`自動取消原副組長 ${vice.name} (${vice.id})`);
+    if (others.length) detailParts.push(`釋出其餘 ${others.length} 位組員回未分組名單`);
+    await addLog(db, c.id, opName, 'unclaim-leader', detailParts.join('，'));
     return ok();
   }
   if (action === 'submit-peer-eval') {
